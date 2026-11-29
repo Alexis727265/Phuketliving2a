@@ -207,3 +207,37 @@
   .hero-orbit .brand-emblem { width: 21px; }
   .area-list .check { min-height: 34px; }
 }
+
+.form-privacy a,
+.privacy-page a {
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+
+.privacy-page {
+  width: min(100% - 2.5rem, 48rem);
+  margin-inline: auto;
+  padding-block: clamp(2rem, 6vw, 5rem);
+  overflow-wrap: anywhere;
+}
+
+.privacy-page h1 {
+  font-size: clamp(2.5rem, 8vw, 4.5rem);
+  line-height: 1.05;
+  margin: 1rem 0 .5rem;
+}
+
+.privacy-page h2 {
+  font-size: clamp(1.4rem, 4vw, 1.8rem);
+  line-height: 1.2;
+  margin: 2rem 0 .5rem;
+}
+
+.privacy-page p,
+.privacy-page ul {
+  margin: .65rem 0;
+}
+
+.privacy-page ul {
+  padding-inline-start: 1.25rem;
+}
