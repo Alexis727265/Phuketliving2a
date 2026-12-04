@@ -4,10 +4,10 @@ const chunk=8*1024*1024;
 export const json=(value,status=200)=>Response.json(value,{status,headers:{'cache-control':'private, no-store','x-content-type-options':'nosniff'}});
 export const fail=(message,status=400)=>Object.assign(new Error(message),{status});
 export const photoPath=path=>/^[a-f\d-]{36}\/[\w.-]+\.jpe?g$/i.test(path) && !path.includes('..');
-export async function mediaResponse(request,bucket,key,video) {
+export async function mediaResponse(request,bucket,key,video,{privateMedia=video}={}) {
   const head=await bucket.head(key);
   if (!head) return new Response(null,{status:404});
-  const h=new Headers({'content-type':video?'video/mp4':'image/jpeg','cache-control':video?'private, no-store':'public, max-age=3600','x-content-type-options':'nosniff','accept-ranges':'bytes','etag':head.httpEtag});
+  const h=new Headers({'content-type':video?'video/mp4':'image/jpeg','cache-control':privateMedia?'private, no-store':'public, max-age=3600','x-content-type-options':'nosniff','accept-ranges':'bytes','etag':head.httpEtag});
   const range=request.headers.get('range');
   let start=0,end=head.size-1,status=200;
   if (range && (!request.headers.has('if-range')||request.headers.get('if-range')===head.httpEtag)) {

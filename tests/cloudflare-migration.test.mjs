@@ -119,16 +119,42 @@ test('Cloudflare storage upload accepts a 100 MB MP4, rejects one byte more and 
 });
 
 test('Cloudflare accepts inquiries and owner submissions while protecting unlisted contacts', async ()=>{
-  const {env,send}=harness();
+  const {env,objects,send}=harness();
   const api=createApi(send);
   const form=fields=>{const value=new FormData();for(const [key,item] of Object.entries(fields))value.set(key,item);return value;};
-  await api.sendForm(form({kind:'message',name:'QA',email:'qa@example.com',message:'Synthetic message.'}));
-  await api.sendForm(form({kind:'property',name:'QA',email:'qa@example.com',phone:'1234',title:'Synthetic owner listing',offer:'rent',type:'Villa',location:'Rawai',price:'25000',description:'Synthetic owner property.'}));
-  assert.equal((await api.messages()).length,1);
+  const inquiry={kind:'message',email:'qa@example.com',message:'Synthetic message.'};
+  await assert.rejects(api.sendForm(form(inquiry)),/acknowledge the Privacy Policy/);
+  await api.sendForm(form({...inquiry,privacyAcknowledged:'yes',name:'Unneeded private name'}));
+  const submission={kind:'property',privacyAcknowledged:'yes',email:'qa@example.com',title:'Synthetic owner listing',offer:'rent',type:'Villa',location:'Rawai',price:'25000',description:'Synthetic owner property.'};
+  await assert.rejects(api.sendForm(form(submission)),/confirm your permission/);
+  await api.sendForm(form({...submission,publishPermission:'yes',phone:'1234'}));
+  const [message]=await api.messages();
+  assert.equal(message.name,'Website inquiry');
+  await api.deleteMessage(message.id);
+  assert.deepEqual(await api.messages(),[]);
   const [pending]=await api.all();
   assert.equal(pending.status,'pending');
-  assert.equal((await api.contacts(pending.id)).email,'qa@example.com');
+  const contact=await api.contacts(pending.id);
+  assert.equal(contact.email,'qa@example.com');
+  assert.equal(contact.phone,null);
+  assert.equal(contact.name,null);
   assert.equal((await api.search({})).count,0);
+
+  const path=pending.id+'/1.jpg';
+  objects.set('images/'+path,Buffer.from('photo'));
+  await api.save(pending.id,{...pending,image_paths:[path],details:{photo_alt:['Courtyard and pool']}});
+  assert.equal((await send('/images/'+path)).status,404);
+  const adminImage=await send('/studio/api/images/'+path);
+  assert.equal(adminImage.status,200);
+  assert.match(adminImage.headers.get('cache-control'),/private, no-store/);
+  await api.setStatus(pending.id,'published');
+  assert.deepEqual((await api.get(pending.id)).details.photo_alt,['Courtyard and pool']);
+  const publicImage=await send('/images/'+path);
+  assert.equal(publicImage.status,200);
+  assert.match(publicImage.headers.get('cache-control'),/private, no-store/);
+  assert.equal((await send('/images/'+pending.id+'/unattached.jpg')).status,404);
+  await api.setStatus(pending.id,'pending');
+  assert.equal((await send('/images/'+path)).status,404);
   const worker=makeWorker({'/index.html':'<!doctype html><title>Test</title>'});
   const empty=await worker.fetch(new Request('https://stage.invalid/api/submit',{method:'POST'}),env);
   assert.equal(empty.status,415);

@@ -10,5 +10,8 @@ export function validate(p,id){
    if(p.video_path!==null&&!validVideoPath(p.video_path,id))throw Error('The video does not belong to this property.');
    row.video_path=p.video_path;
   }
-  row.image_paths=p.image_paths;row.featured=Boolean(p.featured);row.details=p.details&&typeof p.details==='object'&&!Array.isArray(p.details)?p.details:{};return row;
+  row.image_paths=p.image_paths;row.featured=Boolean(p.featured);row.details=p.details&&typeof p.details==='object'&&!Array.isArray(p.details)?p.details:{};
+  const descriptions=row.details.photo_alt;
+  if(descriptions!==undefined && (!Array.isArray(descriptions)||descriptions.length!==row.image_paths.length||descriptions.some(value=>typeof value!=='string'||value.length>160)))throw Error('Check the photo descriptions. Use up to 160 characters for each photo.');
+  return row;
  }

@@ -17,14 +17,17 @@ export async function submit(req,env) {
   const form=await limitedForm(req), fields=Object.fromEntries(form), photos=form.getAll('photos');
   const {DB,MEDIA}=env, id=crypto.randomUUID();let p,message,images=[];
   try {
+    if (fields.privacyAcknowledged !== 'yes') throw Error('Please read and acknowledge the Privacy Policy.');
     if(fields.kind==='message'){
-      message={id};
-      for(const [name,max] of [['name',100],['email',254],['message',5000]]) {
-        const v=String(fields[name]||'').trim();if(!v||v.length>max)throw Error('Check your message details.');message[name]=v;
+      // Existing message records require a display name. New inquiries only ask for email and message.
+      message={id,name:'Website inquiry'};
+      for(const [name,max] of [['email',254],['message',5000]]) {
+        const v=typeof fields[name]==='string'?fields[name].trim():'';if(!v||v.length>max)throw Error('Check your message details.');message[name]=v;
       }
       if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(message.email))throw Error('Enter a valid email.');
     } else if(fields.kind==='property'){
-      p=validateProperty(fields,photos);
+      if (fields.publishPermission !== 'yes') throw Error('Please confirm your permission to list the property and publish the submitted materials.');
+      p=validateProperty(fields,photos,{emailOnly:true});
       for(const file of photos){if(!(file instanceof Blob))throw Error('Invalid photo.');const b=new Uint8Array(await file.arrayBuffer());validateJpeg(b);images.push(b);}
     } else throw Error('Invalid submission.');
   }catch(e){throw fail(e.message);}
@@ -37,7 +40,7 @@ export async function submit(req,env) {
   try {
     for(const [i,bytes] of images.entries()){const path=id+'/'+(i+1)+'.jpg';await MEDIA.put('images/'+path,bytes,{httpMetadata:{contentType:'image/jpeg'}});paths.push(path);}
     const row={id,title:p.title,offer:p.offer,property_type:p.type,location:p.location,price:p.price,price_period:({'Per month':'month','Per day':'day','Total price':'total'})[fields.period]||'month',bedrooms:p.bedrooms,bathrooms:p.bathrooms,size_sqm:size,features:form.getAll('features').filter(v=>['Pool','Sea view','Pet friendly','Gym','Parking','Furnished'].includes(v)),description:p.description,image_paths:paths,status:'pending'};
-    await DB.batch([insert(DB,'pl2_properties',row),insert(DB,'pl2_property_contacts',{property_id:id,name:p.name,email:p.email,phone:p.phone})]);
+    await DB.batch([insert(DB,'pl2_properties',row),insert(DB,'pl2_property_contacts',{property_id:id,email:p.email})]);
   }catch(error){if(paths.length)await MEDIA.delete(paths.map(p=>'images/'+p));throw error;}
   return json({ok:true});
 }

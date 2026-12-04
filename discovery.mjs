@@ -125,7 +125,7 @@ export const photoCredits=[
   {
     "key": "apartments",
     "source": "https://www.pexels.com/photo/modern-apartment-interior-with-pool-view-34983172/",
-    "author": "Pexels contributor",
+    "author": "GALERI CREATOR",
     "license": "Pexels License",
     "licenseUrl": "https://www.pexels.com/license/"
   },

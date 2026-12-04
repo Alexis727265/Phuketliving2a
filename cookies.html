@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="How Phuket Living uses browser storage and how to manage optional analytics.">
+  <title>Cookie Policy &amp; choices | Phuket Living</title>
+  <link rel="icon" href="/brand-mark.png" type="image/png">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="canonical" href="https://phuketliving.aleroy953.workers.dev/cookies">
+  <script type="module" src="/privacy-choices.mjs"></script>
+</head>
+<body>
+  <main class="privacy-page" id="main">
+    <header>
+      <a href="/">Back to Phuket Living</a>
+      <h1>Cookie Policy &amp; choices</h1>
+      <p>Last updated <time datetime="2026-12-04">4 December 2026</time></p>
+    </header>
+
+    <p>Phuket Living uses the following technologies to run the site. Optional analytics starts off for each browser.</p>
+    <section>
+      <h2>Browser storage and cookies</h2>
+      <ul>
+        <li><strong>Saved properties.</strong> When you save a property, your browser stores its reference on this device under <code>phuket-living-saved</code>. References stay until you remove them or clear the site’s data. We use them when you ask to view your saved listings.</li>
+        <li><strong>Analytics preference.</strong> Your browser remembers an affirmative choice under <code>phuket-living-analytics-v1</code> until you turn analytics off or clear site data. Without that stored choice, analytics stays off.</li>
+        <li><strong>Restricted staff tools.</strong> Cloudflare Access uses session cookies to keep authorized staff signed in. The staff video uploader uses session storage, with keys beginning <code>pl2-upload:</code>, to resume an upload in the current browser session.</li>
+      </ul>
+    </section>
+    <section id="analytics-settings">
+      <h2>Analytics choices</h2>
+      <p>If you turn analytics on, Cloudflare Web Analytics receives page and performance information. Cloudflare says its analytics beacon measures usage without tracking cookies or fingerprinting. Your choice applies to this browser. You can change it here at any time. Turning analytics off applies to future page loads.</p>
+      <form id="analytics-choices">
+        <div class="analytics-options">
+          <button type="submit" class="btn outline" name="analytics" value="allow">Allow analytics</button>
+          <button type="submit" class="btn outline" name="analytics" value="deny">Turn analytics off</button>
+        </div>
+        <p role="status"></p>
+      </form>
+      <noscript><p>Analytics requires JavaScript. Clear this site’s browser data to remove a previously saved choice.</p></noscript>
+    </section>
+    <section>
+      <h2>Links to other services</h2>
+      <p>WhatsApp and other external sites may use their own technologies after you open their links. See our <a href="/privacy">Privacy Policy</a> for details about data handling.</p>
+    </section>
+
+    <nav aria-label="Related website policies"><a href="/privacy">Privacy Policy</a> <a href="/terms">Terms &amp; Conditions</a> <a href="/refunds">Refund Policy</a></nav>
+  </main>
+</body>
+</html>

@@ -13,7 +13,7 @@ function whole(input, label, max) {
   if (!Number.isInteger(result) || result < 0 || result > max) throw new Error(`${label} is invalid`);
   return result;
 }
-export function validateProperty(input, photos) {
+export function validateProperty(input, photos, { emailOnly = false } = {}) {
   if (!input || typeof input !== 'object') throw new Error('Property details are required');
   if (!Array.isArray(photos) || photos.length > 10) throw new Error('Select up to ten images');
   const offer = text(input.offer, 'Listing type', 10).toLowerCase();
@@ -25,8 +25,8 @@ export function validateProperty(input, photos) {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Enter a valid email');
   return {title:text(input.title,'Title',120),offer,type,location:text(input.location,'Area',100),price,
     bedrooms:whole(input.bedrooms,'Bedrooms',50),bathrooms:whole(input.bathrooms,'Bathrooms',50),
-    description:text(input.description,'Description',5000),name:text(input.name,'Name',100),
-    email,phone:text(input.phone,'Phone',40)};
+    description:text(input.description,'Description',5000), email,
+    ...(emailOnly ? {} : {name:text(input.name,'Name',100),phone:text(input.phone,'Phone',40)})};
 }
 // Read JPEG SOF markers, not the untrusted filename or MIME type.
 export function validateJpeg(bytes, maxBytes = 3_000_000) {

@@ -4,13 +4,13 @@ import {execFileSync} from 'node:child_process';
 execFileSync(process.execPath,['--test','tests/backend-validation.test.mjs','tests/client-search.test.mjs','tests/handler.test.mjs','tests/image-sizing.test.js','tests/sharing.test.mjs','tests/coastal.test.mjs','tests/cloudflare-migration.test.mjs'],{stdio:'inherit'});
 await rm('dist',{recursive:true,force:true});await mkdir('dist/backend',{recursive:true});
 await mkdir('dist/cloudflare',{recursive:true});
-const files=['cloudflare/client.mjs','cloudflare/listing.mjs','index.html','privacy.html','styles.css','favicon.svg','config.mjs','data.mjs','pricing.mjs','ui.mjs','main.mjs','admin.mjs','areas.mjs','discovery.mjs','backend/client.mjs','backend/search.mjs','sharing.mjs','video.mjs'];
+const files=['cloudflare/client.mjs','cloudflare/listing.mjs','index.html','privacy.html','terms.html','cookies.html','refunds.html','privacy-choices.mjs','styles.css','favicon.svg','config.mjs','data.mjs','pricing.mjs','ui.mjs','main.mjs','admin.mjs','areas.mjs','discovery.mjs','backend/client.mjs','backend/search.mjs','sharing.mjs','video.mjs'];
 const assets={};for(const file of files){await copyFile(file,'dist/'+file);assets['/'+file]=await readFile(file,'utf8');}
 const tus = (await readFile('node_modules/tus-js-client/dist/tus.min.js', 'utf8')).replace(/\n?\/\/# sourceMappingURL=.*$/, '');
 const tusModule = `const module = { exports: {} };\nconst exports = module.exports;\n${tus}\nexport const { Upload } = module.exports;\n`;
 assets['/tus.mjs'] = tusModule;
 await writeFile('dist/tus.mjs', tusModule);
-const binaryAssets = ['brand-mark.png', 'phuket-living-logo.webp', 'phuket-living-share.jpg'];
+const binaryAssets = ['brand-mark.png', 'phuket-living-logo.webp'];
 const binaryModules = [];
 for (const file of binaryAssets) {
   await copyFile(file, 'dist/' + file);

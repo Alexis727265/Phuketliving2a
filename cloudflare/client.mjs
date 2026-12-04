@@ -1,6 +1,8 @@
 import {validate} from './listing.mjs';
 import {validVideoPath,validateVideoFile} from '../video.mjs';
-export const imageUrl = path => path ? '/images/'+path.split('/').map(encodeURIComponent).join('/') : '';
+export const imageUrl = (path, {admin = false} = {}) => path
+  ? (admin ? '/studio/api/images/' : '/images/')+path.split('/').map(encodeURIComponent).join('/')
+  : '';
 const chunkSize = 8 * 1024 * 1024;
 export function createApi(send = globalThis.fetch) {
   let loggedIn = false;
@@ -34,6 +36,7 @@ export function createApi(send = globalThis.fetch) {
     get(id, {admin = false} = {}) { return admin ? manage(rowPath(id)) : call(rowPath(id)); },
     all() { return manage('properties'); },
     messages() { return manage('messages'); },
+    deleteMessage(id) { return manage('messages/' + idsafe(id), {method:'DELETE'}); },
     contacts(id) { return manage('contacts/' + idsafe(id)); },
     saveContact(id, {name,email,phone}) { return manage('contacts/' + idsafe(id), {method:'PUT',data:{name:name||null,email:email||null,phone:phone||null}}); },
     create(id,p) { return manage(rowPath(id), {method:'POST',data:{row:validate(p,id)}}); },

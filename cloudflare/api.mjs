@@ -1,9 +1,11 @@
+import {photoCredits} from '../discovery.mjs';
 import {property,rows,search,insert,encode} from './store.mjs';
 import {json,fail,photoPath,mediaResponse,putPhoto,upload} from './media.mjs';
 import {adminIdentity} from './auth.mjs';
 import {validate} from './listing.mjs';
 import {validVideoPath} from '../video.mjs';
 import {submit} from './submission.mjs';
+const editorialPhotos = new Set(photoCredits.map(photo => 'branding/discovery-'+photo.key+'-20261117.jpg'));
 const idPattern=/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 async function cleanup(env,id,kind,paths) {
   if(!['images','videos'].includes(kind)||!Array.isArray(paths)||paths.length>40||paths.some(p=>typeof p!=='string'||!p.startsWith(id+'/')||!(kind==='images'?photoPath(p):validVideoPath(p,id))))throw fail('Invalid media path.');
@@ -58,13 +60,20 @@ export async function adminRoute(req,env,tail,identity) {
     if(action==='messages')return json(await rows(DB.prepare('SELECT * FROM pl2_messages ORDER BY created_at DESC LIMIT 100')));
   }
   if(action==='uploads')return upload(req,env,path);
-  if(action==='images'&&m==='PUT')return putPhoto(req,env,path);
+  if(action==='images'&&photoPath(path)){
+    if(m==='PUT')return putPhoto(req,env,path);
+    if(m==='GET'||m==='HEAD')return mediaResponse(req,env.MEDIA,'images/'+path,false,{privateMedia:true});
+  }
   if(action==='preview'&&validVideoPath(path)){
     if(!await env.MEDIA.head('videos/'+path))throw fail('Video unavailable.',404);
     if(m==='POST')return json({url:'/studio/api/preview/'+path});
     if(m==='GET'||m==='HEAD')return mediaResponse(req,env.MEDIA,'videos/'+path,true);
   }
   if(!idPattern.test(path))throw fail('Unknown endpoint.',404);
+  if(action==='messages'&&m==='DELETE'){
+    await DB.prepare('DELETE FROM pl2_messages WHERE id=?').bind(path).run();
+    return json({ok:true});
+  }
   if(action==='contacts'){
     if(m==='GET')return json(await DB.prepare('SELECT * FROM pl2_property_contacts WHERE property_id=?').bind(path).first());
     if(m==='PUT'){
@@ -99,7 +108,12 @@ export async function cloudRoute(req,env) {
     if(p==='/api/facets')return json(await rows(env.DB.prepare("SELECT id,location,property_type,features,price,price_period,details FROM pl2_properties WHERE status='published' LIMIT 1000")));
     if(p==='/api/highlights')return json(await rows(env.DB.prepare("SELECT * FROM pl2_properties WHERE status='published' ORDER BY featured DESC,created_at DESC LIMIT 12")));
     if(p.startsWith('/api/properties/'))return json(await property(env.DB,p.slice(16)));
-    if(p.startsWith('/images/')) {const path=decodeURIComponent(p.slice(8));if(!path||path.includes('..'))throw fail('Photo unavailable.',404);return await mediaResponse(req,env.MEDIA,'images/'+path,false);}
+    if(p.startsWith('/images/')) {
+      const path=decodeURIComponent(p.slice(8));
+      if(editorialPhotos.has(path))return await mediaResponse(req,env.MEDIA,'images/'+path,false);
+      if(!photoPath(path)||!await env.DB.prepare("SELECT 1 FROM pl2_properties WHERE id=? AND status='published' AND EXISTS (SELECT 1 FROM json_each(image_paths) WHERE value=?)").bind(path.split('/')[0],path).first())throw fail('Photo unavailable.',404);
+      return await mediaResponse(req,env.MEDIA,'images/'+path,false,{privateMedia:true});
+    }
     if(p.startsWith('/videos/')){
       const path=p.slice(8);if(!validVideoPath(path)||!await env.DB.prepare("SELECT 1 FROM pl2_properties WHERE id=? AND video_path=? AND status='published'").bind(path.split('/')[0],path).first())throw fail('Video unavailable.',404);
       return await mediaResponse(req,env.MEDIA,'videos/'+path,true);
