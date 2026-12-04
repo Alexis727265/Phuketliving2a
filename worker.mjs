@@ -56,7 +56,7 @@ if(!['GET','HEAD'].includes(request.method))return new Response('Method not allo
   });
 };
 if (db && ['/phuket-living-hero.webp','/phuket-living-share.jpg'].includes(route)) {
-  return Response.redirect(u.origin+'/images/branding/discovery-bang-tao-20261117.jpg',302);
+  return Response.redirect(u.origin+config.heroImage,302);
 }
 if(u.pathname.startsWith('/videos/'))return serveVideo(request,u.pathname.slice('/videos/'.length),send);
 if(u.pathname==='/robots.txt'&&env?.STAGING_READ_ONLY==='1')return respond('User-agent: *\nDisallow: /\n',200,mime.txt);
@@ -78,5 +78,5 @@ rendered=rendered.replace('</head>',`<script type="application/ld+json">${JSON.s
 rendered=rendered.replace('<div id="home-page">','<div id="home-page" hidden>').replace('<main id="main" tabindex="-1">','<main id="main" tabindex="-1">'+content);return respond(rendered);
 }catch{return respond(meta(html,{title:'Phuket Living — Property connection unavailable',description:'Please try again or contact Phuket Living on WhatsApp.',url:u.origin+u.pathname}),503);}}
 if(!['/','/index.html','/admin','/studio','/studio/'].includes(u.pathname))return respond('<!doctype html><title>Page not found | Phuket Living</title><h1>Page not found</h1><a href="/">Return to Phuket Living</a>',404);
-let rendered=meta(html,{title:'Phuket Living — Your island. Your escape.',description:'Browse villas, apartments and homes for rent and sale in Phuket.',url:u.origin+'/',photo:new URL("/images/branding/discovery-bang-tao-20261117.jpg",u.origin).href});if(['/admin','/studio','/studio/'].includes(u.pathname))rendered=rendered.replace('</head>','<meta name="robots" content="noindex,nofollow"></head>');return respond(rendered);
+let rendered=meta(html,{title:'Phuket Living — Your island. Your escape.',description:'Browse villas, apartments and homes for rent and sale in Phuket.',url:u.origin+'/',photo:new URL(config.heroImage,u.origin).href});if(['/admin','/studio','/studio/'].includes(u.pathname))rendered=rendered.replace('</head>','<meta name="robots" content="noindex,nofollow"></head>');return respond(rendered);
 }};}

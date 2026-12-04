@@ -8,10 +8,8 @@
 .preview-cover{width:100%;max-height:500px;object-fit:contain;background:#e6ebe3;border-radius:5px;margin-bottom:25px}.card-gallery-count{font-size:12px;color:var(--muted)}
 .arrow-icon{display:inline-block;width:15px;height:15px;min-width:15px;fill:none;stroke:currentColor;stroke-width:1.3;vertical-align:middle}.btn .arrow-icon{margin-left:0}.sun-icon{display:inline-block;width:42px;height:42px;vertical-align:middle;color:inherit}.budget-hint{font-size:13px;line-height:1.7;color:var(--muted);margin-bottom:15px}.empty-contact{margin-top:20px}.card-price:has(+.card-share){max-width:calc(100% - 40px)}.card-price{white-space:normal;line-height:1.45;font-size:22px;letter-spacing:-.025em}.card-price small{white-space:nowrap;font-size:13px}
 @media(max-width:600px){.arrow-icon{width:13px;height:13px;min-width:13px}}
-.hero-photo-element{width:100%;height:100%;object-fit:cover;object-position:center}.btn.danger{background:#9e342b;color:white!important}.btn.danger:hover{background:#812a23}.photo-preview button:disabled{cursor:default;opacity:.35}
+.hero-photo-element{display:block;width:100%;height:100%;object-fit:cover;object-position:50% 76%}.btn.danger{background:#9e342b;color:white!important}.btn.danger:hover{background:#812a23}.photo-preview button:disabled{cursor:default;opacity:.35}
 /* Keep the water and pool-facing facade visible in the dedicated hero photograph. */
-.hero-photo-element{object-position:52% 68%}.hero-shade{background:linear-gradient(90deg,#0b2d28d9,#0b2d2870 53%,#0b2d2812 88%),linear-gradient(0deg,#0b2d28a0,transparent 50%)}
-@media(max-width:600px){.hero-photo-element{object-position:65% 58%}.hero-shade{background:linear-gradient(100deg,#0b2d28ca,#0b2d285c 70%,#0b2d2833),linear-gradient(0deg,#0b2d28aa,transparent 50%)}}
 .collection-note{font-size:13px;line-height:1.8;color:var(--muted);margin:22px 0 0}.footer-legal{display:flex;gap:20px}.photo-credit{font-size:12px;border-bottom:1px solid var(--line);padding:12px 0}.photo-credit a{text-decoration:underline;text-underline-offset:3px}.area-caption{text-transform:uppercase;letter-spacing:.08em;font-size:11px;line-height:1.3}.collection-card img{object-position:center}.area-card img{object-position:center}
 
 .hero-copy.intro { animation-delay: .18s; }
@@ -310,8 +308,8 @@
 ::placeholder { color: #4c5c54; opacity: 1; }
 
 .hero-shade {
-  background: linear-gradient(90deg, #0b2d28ed, #0b2d28bc 45%, #0b2d2830 85%),
-    linear-gradient(0deg, #0b2d28bb, transparent 40%);
+  background: linear-gradient(90deg, #0b2d28e3, #0b2d28ad 44%, #0b2d281a 88%),
+    linear-gradient(0deg, #0b2d2899, transparent 40%);
 }
 
 .area-card::after,
@@ -320,9 +318,16 @@
 }
 
 @media (max-width: 600px) {
+  .hero-photo-element { object-position: 42% 76%; }
   .hero-shade {
-    background: linear-gradient(90deg, #0b2d28ed, #0b2d28ba 70%, #0b2d2866);
+    background: linear-gradient(180deg, #0b2d28cb, #0b2d28bd 36%, #0b2d2899 55%, #0b2d2838 74%, #0b2d2899);
   }
+}
+
+.footer-photo-credit {
+  margin: 12px 0 0;
+  font-size: 12px;
+  color: var(--muted);
 }
 
 .photo-preview label {
