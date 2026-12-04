@@ -162,4 +162,10 @@ test('Cloudflare accepts inquiries and owner submissions while protecting unlist
   assert.equal(blocked.status,503);
   const legacy=await worker.fetch(new Request('https://stage.invalid/?property='+pending.id),env);
   assert.equal(legacy.status,301);
+  const sitemap=await worker.fetch(new Request('https://stage.invalid/sitemap.xml'),env);
+  assert.equal(sitemap.status,200);
+  const xml=await sitemap.text();
+  for(const path of ['/privacy','/terms','/cookies','/refunds']) {
+    assert.ok(xml.includes('<loc>https://stage.invalid'+path+'</loc>'));
+  }
 });
