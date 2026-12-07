@@ -169,3 +169,37 @@ test('Cloudflare accepts inquiries and owner submissions while protecting unlist
     assert.ok(xml.includes('<loc>https://stage.invalid'+path+'</loc>'));
   }
 });
+
+test('rental guides publish scoped listings and canonical URLs without client rendering', async () => {
+  const {env, send} = harness();
+  const api = createApi(send);
+  const sample = {description:'A test property.', offer:'rent', property_type:'Condo', price_period:'month', status:'published', price:35000, bedrooms:1, bathrooms:1, features:[], image_paths:[]};
+  const example = randomUUID();
+  await api.create(example, {...sample, title:'Monthly condo & terrace', location:'Kata Noi'});
+  await api.create(randomUUID(), {...sample, title:'Monthly Patong condo', location:'Patong', price:50000});
+  await api.create(randomUUID(), {...sample, title:'Nightly Kata condo', location:'Kata', price_period:'day'});
+  await api.create(randomUUID(), {...sample, title:'Unpublished Kata condo', location:'Kata', status:'pending'});
+
+  const worker = makeWorker({'/index.html':readFileSync(new URL('../index.html', import.meta.url), 'utf8')});
+  const origin = 'https://phuketliving.cc.cd';
+  const get = (path, host = origin) => worker.fetch(new Request(host + path), env);
+  const response = await get('/rentals/kata?utm_source=facebook');
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  assert.ok(html.includes(`<link rel="canonical" href="${origin}/rentals/kata">`));
+  assert.ok(html.includes(`href="/property/${example}"`));
+  assert.match(html, /Monthly condo &amp; terrace/);
+  assert.doesNotMatch(html, /Monthly Patong condo|Nightly Kata condo|Unpublished Kata condo/);
+  assert.doesNotMatch(await (await get('/rentals/under-50000-thb')).text(), /Monthly Patong condo/);
+  assert.match(await (await get('/rentals/karon')).text(), /currently no published listings/);
+  assert.equal((await get('/rentals/unknown')).status, 404);
+  assert.match(await (await get('/')).text(), /href="\/rentals\/kata"/);
+  assert.match(await (await get('/sitemap.xml')).text(), /<loc>https:\/\/phuketliving\.cc\.cd\/rentals\/kata<\/loc>/);
+
+  const previousOrigin = 'https://phuketliving.aleroy953.workers.dev';
+  const redirect = await get(`/?property=${example}&utm_source=facebook`, previousOrigin);
+  assert.equal(redirect.status, 301);
+  assert.equal(redirect.headers.get('location'), `${origin}/property/${example}?utm_source=facebook`);
+  const studio = await get('/admin', previousOrigin);
+  assert.equal(studio.headers.get('location'), previousOrigin + '/studio');
+});

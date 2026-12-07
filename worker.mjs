@@ -1,12 +1,16 @@
 import {cloudRoute} from './cloudflare/api.mjs';
-import {property} from './cloudflare/store.mjs';
+import {property, search} from './cloudflare/store.mjs';
 import {priceOnRequest,displayPrice,displayPeriod} from './pricing.mjs';
 import {config} from './config.mjs';
 import {listingVideoUrl, validVideoPath, videoBucket} from './video.mjs';
+import {guideDirectory, homepageDescription, homepageTitle, rentalGuides, renderRentalGuide} from './rental-guides.mjs';
 const escapeHTML=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const clean=value=>String(value||'').replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu,'').trim();
 const headers={'x-content-type-options':'nosniff','referrer-policy':'no-referrer','x-frame-options':'DENY','permissions-policy':'camera=(),microphone=(),geolocation=()','strict-transport-security':'max-age=31536000; includeSubDomains','content-security-policy':`default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self'; font-src 'self'; img-src 'self' data: blob: ${config.url}; media-src 'self' blob: ${config.url}; connect-src 'self' ${config.url} ${config.url.replace(/\.supabase\.co$/, '.storage.supabase.co')} https://cloudflareinsights.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`};
 const policyRoutes = new Set(['/privacy', '/terms', '/cookies', '/refunds']);
+const publicOrigin = 'https://phuketliving.cc.cd';
+const previousHostname = 'phuketliving.aleroy953.workers.dev';
+const propertyPath = /^\/property\/([a-f0-9-]{36})\/?$/i;
 const mime={html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',mjs:'text/javascript; charset=utf-8',js:'text/javascript; charset=utf-8',svg:'image/svg+xml',jpg:'image/jpeg',png:'image/png',webp:'image/webp',txt:'text/plain; charset=utf-8',json:'application/json',xml:'application/xml'};
 async function query(path,send){const res=await send(config.url+'/rest/v1/pl2_properties?'+path,{headers:{apikey:config.publicKey,Authorization:'Bearer '+config.anonToken}});if(!res.ok)throw Error('Property service unavailable');return res.json();}
 
@@ -44,6 +48,27 @@ async function serveVideo(request, path, send) {
 }
 export function makeWorker(assets){return {async fetch(request,env,ctx){const u=new URL(request.url);
 const route=u.pathname, db=env?.DB;
+const policyPath = route.replace(/(?:\.html|\/)$/, '');
+const guide = db && rentalGuides.find(page => page.path === route.replace(/\/$/, ''));
+const pathId = route.match(propertyPath)?.[1];
+const oldId = u.searchParams.get('property');
+if (db && u.hostname === previousHostname && ['GET', 'HEAD'].includes(request.method)) {
+  const publicRoute = guide || pathId || policyRoutes.has(policyPath)
+    || ['/', '/index.html', '/robots.txt', '/sitemap.xml'].includes(route);
+  if (publicRoute) {
+    const target = new URL(publicOrigin);
+    target.pathname = route === '/index.html' ? '/' : route;
+    if (guide) target.pathname = guide.path;
+    if (pathId) target.pathname = '/property/' + pathId;
+    if (policyRoutes.has(policyPath)) target.pathname = policyPath;
+    target.search = u.search;
+    if (oldId && /^[a-f0-9-]{36}$/i.test(oldId)) {
+      target.pathname = '/property/' + oldId;
+      target.searchParams.delete('property');
+    }
+    return Response.redirect(target, 301);
+  }
+}
 if (db && ['/api/','/studio/api/','/images/','/videos/'].some(prefix=>route.startsWith(prefix)))return cloudRoute(request,env);
 if (db && route==='/admin')return Response.redirect(u.origin+'/studio',302);
 const image=path=>path ? u.origin+'/images/'+path.split('/').map(encodeURIComponent).join('/') : '';
@@ -61,15 +86,42 @@ if (db && ['/phuket-living-hero.webp','/phuket-living-share.jpg'].includes(route
 if(u.pathname.startsWith('/videos/'))return serveVideo(request,u.pathname.slice('/videos/'.length),send);
 if(u.pathname==='/robots.txt'&&env?.STAGING_READ_ONLY==='1')return respond('User-agent: *\nDisallow: /\n',200,mime.txt);
 if(u.pathname==='/robots.txt')return respond(`User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /studio\nSitemap: ${u.origin}/sitemap.xml\n`,200,mime.txt);
-if(u.pathname==='/sitemap.xml'){try{const rows=db ? (await db.prepare("SELECT id,updated_at FROM pl2_properties WHERE status='published' ORDER BY created_at DESC").all()).results : await query('select=id,updated_at&status=eq.published&order=created_at.desc&limit=1000',send);const xml=`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${escapeHTML(u.origin)}/</loc></url>${[...policyRoutes].map(path=>`<url><loc>${escapeHTML(u.origin+path)}</loc></url>`).join('')}${rows.map(p=>`<url><loc>${escapeHTML(u.origin)}/property/${p.id}</loc>${p.updated_at?`<lastmod>${escapeHTML(p.updated_at.slice(0,10))}</lastmod>`:''}</url>`).join('')}</urlset>`;return respond(xml,200,mime.xml);}catch{return respond('Sitemap temporarily unavailable',503,mime.txt);}}
-const policyPath = route.replace(/(?:\.html|\/)$/, '');
+if (route === '/sitemap.xml') {
+  try {
+    const rows = db
+      ? (await db.prepare("SELECT id,updated_at FROM pl2_properties WHERE status='published' ORDER BY created_at DESC").all()).results
+      : await query('select=id,updated_at&status=eq.published&order=created_at.desc&limit=1000', send);
+    const paths = ['/', ...policyRoutes, ...(db ? rentalGuides.map(page => page.path) : [])];
+    const url = (path, updatedAt) => `<url><loc>${escapeHTML(u.origin + path)}</loc>${updatedAt ? `<lastmod>${escapeHTML(updatedAt.slice(0, 10))}</lastmod>` : ''}</url>`;
+    const urls = paths.map(path => url(path)).concat(rows.map(row => url('/property/' + row.id, row.updated_at)));
+    return respond(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.join('')}</urlset>`, 200, mime.xml);
+  } catch {
+    return respond('Sitemap temporarily unavailable', 503, mime.txt);
+  }
+}
 if (policyRoutes.has(policyPath)) {
   if (policyPath !== route) return Response.redirect(u.origin + policyPath, 308);
   return respond(assets[policyPath + '.html']);
 }
+if (guide) {
+  if (guide.path !== route) return Response.redirect(new URL(guide.path + u.search, u.origin), 308);
+  try {
+    const {rows: listings} = await search(db, {offer: 'rent', period: 'month', areas: guide.names, max: guide.max, limit: 12});
+    const page = renderRentalGuide(guide, listings, image, escapeHTML);
+    return respond(meta(page, {
+      title: guide.heading + ' | Phuket Living',
+      description: guide.description,
+      url: u.origin + guide.path,
+      photo: new URL(config.heroImage, u.origin).href,
+    }));
+  } catch (error) {
+    console.error('Unable to load monthly rentals', error);
+    return respond('Rental listings temporarily unavailable', 503, mime.txt, {'retry-after': '60'});
+  }
+}
 const entry=assets[u.pathname];if(entry&&u.pathname!=='/index.html'&&u.pathname!=='/')return respond(entry,200,mime[u.pathname.split('.').at(-1)]||mime.txt,{'cache-control':'public,max-age=0,must-revalidate'});
 const html=assets['/index.html'];if(!html)return respond('Website unavailable',503,mime.txt);
-const pathId=u.pathname.match(/^\/property\/([a-f0-9-]{36})\/?$/i)?.[1],oldId=u.searchParams.get('property');if(oldId&&/^[a-f0-9-]{36}$/i.test(oldId)){return Response.redirect(u.origin+'/property/'+oldId,301);}
+if(oldId&&/^[a-f0-9-]{36}$/i.test(oldId)){return Response.redirect(u.origin+'/property/'+oldId,301);}
 if(pathId){try{const p=db ? await property(db,pathId) : (await query('select=*&status=eq.published&id=eq.'+encodeURIComponent(pathId)+'&limit=1',send))[0];if(!p)return respond(meta(html,{title:'Property unavailable | Phuket Living',description:'This property is no longer published. Explore other homes in Phuket.',url:u.origin+u.pathname}).replace('</head>','<meta name="robots" content="noindex"></head>').replace('<main id="main" tabindex="-1">','<main id="main" tabindex="-1"><section id="server-content" class="detail-wrap"><h1>This property is unavailable.</h1><p>Explore the current collection or contact us for help.</p><a href="/#explore">Explore properties</a></section>'),404);
 const title=clean(p.title)+' | Phuket Living',description=p.description.slice(0,160),photo=image(p.image_paths?.[0]);let rendered=meta(html,{title,description,url:u.origin+'/property/'+p.id,photo});const structured={'@context':'https://schema.org','@type':'RealEstateListing',name:clean(p.title),url:u.origin+'/property/'+p.id,description:p.description,identifier:p.id,image:(p.image_paths||[]).map(image),datePosted:p.created_at,mainEntity:{'@type':p.property_type==='Apartment'||p.property_type==='Condo'?'Apartment':'Accommodation',name:clean(p.title),numberOfBedrooms:p.bedrooms,numberOfBathroomsTotal:p.bathrooms,address:{'@type':'PostalAddress',addressLocality:p.location,addressRegion:'Phuket',addressCountry:'TH'},...(p.size_sqm?{floorSize:{'@type':'QuantitativeValue',value:Number(p.size_sqm),unitCode:'MTK'}}:{})},offers:{'@type':'Offer',price:Number(p.price),priceCurrency:'THB',businessFunction:p.offer==='sale'?'http://purl.org/goodrelations/v1#Sell':'http://purl.org/goodrelations/v1#LeaseOut',priceSpecification:{'@type':'UnitPriceSpecification',price:Number(p.price),priceCurrency:'THB',...(p.price_period==='month'?{unitText:'per month'}:p.price_period==='day'?{unitText:'per night'}:{})}}};
 if(priceOnRequest(p))delete structured.offers;
@@ -78,5 +130,12 @@ rendered=rendered.replace('</head>',`<script type="application/ld+json">${JSON.s
 rendered=rendered.replace('<div id="home-page">','<div id="home-page" hidden>').replace('<main id="main" tabindex="-1">','<main id="main" tabindex="-1">'+content);return respond(rendered);
 }catch{return respond(meta(html,{title:'Phuket Living — Property connection unavailable',description:'Please try again or contact Phuket Living on WhatsApp.',url:u.origin+u.pathname}),503);}}
 if(!['/','/index.html','/admin','/studio','/studio/'].includes(u.pathname))return respond('<!doctype html><title>Page not found | Phuket Living</title><h1>Page not found</h1><a href="/">Return to Phuket Living</a>',404);
-let rendered=meta(html,{title:'Phuket Living — Your island. Your escape.',description:'Browse villas, apartments and homes for rent and sale in Phuket.',url:u.origin+'/',photo:new URL(config.heroImage,u.origin).href});if(['/admin','/studio','/studio/'].includes(u.pathname))rendered=rendered.replace('</head>','<meta name="robots" content="noindex,nofollow"></head>');return respond(rendered);
+let rendered = meta(html, {title: homepageTitle, description: homepageDescription, url: u.origin + '/', photo: new URL(config.heroImage, u.origin).href});
+if (['/admin','/studio','/studio/'].includes(route)) {
+  rendered = rendered.replace('</head>', '<meta name="robots" content="noindex,nofollow"></head>');
+} else if (db) {
+  const browse = '<section class="section" aria-label="Rental guides">' + guideDirectory() + '</section>';
+  rendered = rendered.replace('<section class="section collection-section"', browse + '<section class="section collection-section"');
+}
+return respond(rendered);
 }};}
