@@ -40,7 +40,7 @@ export async function search(db,p) {
     const matching=locations.map(x=>x.location).filter(a=>exact.has(a)||re?.test(a));
     add('location IN (SELECT value FROM json_each(?))',JSON.stringify(matching));
   }
-  const term=String(p.q||'').replace(/[*,().%_\\"'{}\[\]]/g,' ').trim().slice(0,100);
+  const term=String(p.q||'').trim().slice(0,100);
   if (term) add('(instr(lower(title),lower(?)) OR instr(lower(location),lower(?)) OR instr(lower(description),lower(?)) OR id=?)',term,term,term,term);
   const where=' FROM pl2_properties WHERE '+clauses.join(' AND ');
   const order=({'price-asc':'price ASC','price-desc':'price DESC'})[p.sort]||'created_at DESC';

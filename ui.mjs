@@ -8,7 +8,7 @@ export const photoAlt=(property,index)=>property.details?.photo_alt?.[index] ||
   `${cleanTitle(property.title)} – property photo ${index+1}`;
 export const price=displayPrice;
 export const period=displayPeriod;
-export const ref=p=>{const m=p.description?.match(/(?:REF(?:ERENCE)?\s*[:：]\s*)([A-Z0-9][A-Z0-9-]+)/i);return m?.[1]||p.id;};
+export const ref=p=>{const m=p.description?.match(/(?:REF(?:ERENCE)?\s*[:：]\s*)([A-Z0-9]+(?:[.-][A-Z0-9]+)*)/i);return m?.[1]||p.id;};
 export const link=p=>location.origin+'/property/'+p.id;
 export const whatsapp=(p,intent='I would like to ask about this property',extra='')=>'https://wa.me/66960122530?text='+encodeURIComponent(`Hello Phuket Living, ${intent}.\n\n${p.title}\nReference: ${ref(p)}\n${link(p)}${extra?'\n\n'+extra:''}`);
 let timer;export function toast(text){$('#toast').textContent=text;$('#toast').classList.add('visible');clearTimeout(timer);timer=setTimeout(()=>$('#toast').classList.remove('visible'),4000);}

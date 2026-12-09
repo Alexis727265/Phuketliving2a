@@ -226,3 +226,32 @@ test('rental guides publish scoped listings and canonical URLs without client re
   const studio = await get('/admin', previousOrigin);
   assert.equal(studio.headers.get('location'), previousOrigin + '/studio');
 });
+
+test('search preserves punctuation in real listing references and UUIDs', async () => {
+  const {send} = harness();
+  const api = createApi(send);
+  const id = randomUUID();
+  await api.create(id, {
+    title:'Pool villa at Layan', description:'REF: LAYAN-VILLA-ORIOLE-6BR-69.9M\nAn infinity pool villa.',
+    location:'Layan', offer:'rent', property_type:'Villa', price_period:'month', status:'published',
+    price:425000, bedrooms:6, bathrooms:6, features:[], image_paths:[],
+  });
+  for (const q of [' layan-villa-oriole-6br-69.9m ', id, 'pool villa']) {
+    const result = await api.search({q});
+    assert.equal(result.count, 1);
+    assert.equal(result.rows[0].id, id);
+  }
+  assert.equal((await api.search({q:'69.8M'})).count, 0);
+});
+
+test('an unavailable listing keeps its message and return link on a 404 page', async () => {
+  const {env} = harness();
+  const worker = makeWorker({'/index.html':readFileSync(new URL('../index.html', import.meta.url), 'utf8')});
+  const response = await worker.fetch(new Request('https://phuketliving.cc.cd/property/' + randomUUID()), env);
+  assert.equal(response.status, 404);
+  const html = await response.text();
+  assert.match(html, /id="server-content" class="detail-wrap" data-unavailable/);
+  assert.match(html, /This property is unavailable\./);
+  assert.match(html, /href="\/#explore">Explore properties<\/a>/);
+  assert.match(html, /id="home-page" hidden/);
+});
