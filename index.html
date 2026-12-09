@@ -16,6 +16,7 @@
   <div class="island-stage" id="island-stage">
     <canvas id="island-terrain" aria-hidden="true"></canvas>
     <div class="island-pins" id="island-pins"></div>
+    <span class="island-zoom-level" id="island-zoom-level" aria-hidden="true" hidden>1×</span>
     <span class="island-north" aria-hidden="true" hidden><span>↑</span> N</span>
     <div class="island-controls" role="group" aria-label="Map view" hidden>
       <button type="button" data-map-action="rotate-left" aria-label="Rotate left">↶</button>
@@ -27,6 +28,7 @@
     <p id="island-map-status" role="status">Loading terrain…</p>
   </div>
   <div class="island-map-foot">
+    <p id="island-touch-help" hidden>Pinch to zoom. Drag to move when zoomed in.</p>
     <form id="island-area-form" action="/#explore" hidden>
       <select name="area" aria-label="Choose an area on the map" required><option value="">Choose an area</option></select>
       <button type="submit" class="btn small">Show properties</button>

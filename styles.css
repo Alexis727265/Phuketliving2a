@@ -383,8 +383,15 @@
 }
 
 .island-stage canvas, .island-pins { position: absolute; inset: 0; width: 100%; height: 100%; }
-.island-stage canvas[data-interactive] { cursor: grab; touch-action: pan-y; }
-.island-stage canvas[data-interactive]:active { cursor: grabbing; }
+.island-stage[data-ready] { touch-action: pan-y; }
+.island-stage[data-zoomed] { touch-action: none; }
+.island-stage[data-ready] canvas { cursor: grab; }
+.island-stage[data-ready] canvas:active { cursor: grabbing; }
+.island-stage[data-flat] [data-map-action^="rotate"] { display: none; }
+#island-touch-help { display: none; }
+@media (pointer: coarse) {
+  #island-touch-help { display: block; flex-basis: 100%; }
+}
 .island-pins { pointer-events: none; }
 .island-pin {
   position: absolute;
@@ -414,16 +421,18 @@
 }
 .island-pin:hover span, .island-pin:focus-visible span { background: #f3d9a8; color: #14332d; }
 
-.island-north, .island-controls {
+.island-north, .island-zoom-level, .island-controls {
   position: absolute;
   display: flex;
   align-items: center;
   gap: 5px;
   color: #fff9e9;
 }
-.island-north {
+.island-north { right: 12px; }
+.island-zoom-level { left: 12px; }
+.island-north, .island-zoom-level {
   top: 12px;
-  right: 12px;
+  min-height: 29px;
   padding: 6px 10px;
   border: 1px solid #ffffff60;
   border-radius: 20px;
@@ -444,6 +453,7 @@
   cursor: pointer;
 }
 .island-controls button:hover { background: #256458; }
+.island-controls button:disabled { opacity: .48; cursor: default; }
 .island-stage [role="status"] {
   position: absolute;
   inset: 50% 12px auto;
@@ -461,5 +471,9 @@
   .island-map-foot form { width: 100%; }
   .island-map-foot select { flex: 1; }
   .island-controls { bottom: 8px; left: 8px; gap: 4px; }
-  .island-controls button { width: 38px; height: 38px; }
+  .island-stage { height: clamp(365px, 53svh, 490px); }
+  .island-controls button { width: 44px; height: 44px; }
+}
+@media (max-width: 355px) {
+  .island-controls button { width: 40px; height: 40px; }
 }

@@ -1,11 +1,11 @@
 // Coordinates match the cropped Mapzen / ESA WorldCover raster.
 export const bounds = {west: 98.170, south: 7.720, east: 98.555, north: 8.235};
-const mapWidth = .74;
+export const mapWidth = .74;
 const elevationScale = .00012;
 
 export function project(view, u, v, elevation = 0) {
-  const x = (u - .5) * mapWidth;
-  const z = v - .5;
+  const x = (u - .5) * mapWidth - view.centerX;
+  const z = v - .5 - view.centerZ;
   const height = elevation * elevationScale;
   const rotatedX = view.cosYaw * x - view.sinYaw * z;
   const rotatedZ = view.sinYaw * x + view.cosYaw * z;
@@ -51,10 +51,11 @@ in vec2 aUV;
 uniform sampler2D uTerrain;
 uniform vec4 uView;
 uniform vec2 uScale;
+uniform vec2 uCenter;
 out vec2 vUV;
 ${edgeFade}
 void main() {
-  vec2 world = (aUV - .5) * vec2(${mapWidth}, 1.0);
+  vec2 world = (aUV - .5) * vec2(${mapWidth}, 1.0) - uCenter;
   vec2 bits = texture(uTerrain, aUV).rg * 255.0;
   float height = terrainCoverage(aUV) * dot(bits, vec2(256.0, 1.0)) * ${elevationScale / 10};
   vec2 turned = vec2(uView.x * world.x - uView.y * world.y,
@@ -95,9 +96,11 @@ vec3 landColor(float tile) {
   return vec3(.42, .51, .37);
 }
 void main() {
-  vec3 texel = texture(uTerrain, vUV).rgb * 255.0;
+  ivec2 size = textureSize(uTerrain, 0);
+  ivec2 cell = clamp(ivec2(vUV * vec2(size)), ivec2(0), size - 1);
+  float cover = texelFetch(uTerrain, cell, 0).b * 255.0;
   bool outside = any(lessThan(vUV, vec2(0))) || any(greaterThan(vUV, vec2(1)));
-  float tile = outside ? 95.0 : texel.b;
+  float tile = outside ? 95.0 : cover;
   float coverage = terrainCoverage(vUV);
   float nearLand = exp(-tile * .057) * coverage;
   float shore = exp(-tile * .25) * coverage;
@@ -192,7 +195,7 @@ export function makeTerrainRenderer(canvas, pixels) {
   gl.useProgram(program);
   gl.enable(gl.DEPTH_TEST);
   gl.clearColor(.05, .18, .24, 1);
-  const uniforms = Object.fromEntries(['uView', 'uScale', 'uSun', 'uTime']
+  const uniforms = Object.fromEntries(['uView', 'uScale', 'uCenter', 'uSun', 'uTime']
     .map(name => [name, gl.getUniformLocation(program, name)]));
 
   const {vertices, triangles} = terrainMesh();
@@ -205,8 +208,8 @@ export function makeTerrainRenderer(canvas, pixels) {
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, triangles, gl.STATIC_DRAW);
 
   gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
@@ -216,6 +219,7 @@ export function makeTerrainRenderer(canvas, pixels) {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.uniform4f(uniforms.uView, view.cosYaw, view.sinYaw, view.cosPitch, view.sinPitch);
     gl.uniform2f(uniforms.uScale, 2 * view.scale / view.width, 2 * view.scale / view.height);
+    gl.uniform2f(uniforms.uCenter, view.centerX, view.centerZ);
     gl.uniform3fv(uniforms.uSun, sun);
     gl.uniform1f(uniforms.uTime, time);
     gl.drawElements(gl.TRIANGLES, triangles.length, gl.UNSIGNED_INT, 0);
@@ -244,7 +248,8 @@ export function makeFlatRenderer(canvas, {pixels, heightAt}) {
     const fit = canvas.width / view.width;
     output.fillStyle = '#0e4153';
     output.fillRect(0, 0, canvas.width, canvas.height);
-    output.drawImage(map, (view.width / 2 - view.scale * .37) * fit, (view.height - view.scale) * fit / 2,
-      view.scale * .74 * fit, view.scale * fit);
+    const left = view.width / 2 - view.scale * (mapWidth / 2 + view.centerX);
+    const top = view.height / 2 - view.scale * (.5 + view.centerZ);
+    output.drawImage(map, left * fit, top * fit, view.scale * mapWidth * fit, view.scale * fit);
   };
 }

@@ -1,4 +1,4 @@
-import {bounds, loadTerrain, makeFlatRenderer, makeTerrainRenderer, project} from './phuket-terrain.mjs';
+import {bounds, loadTerrain, makeFlatRenderer, makeTerrainRenderer, mapWidth, project} from './phuket-terrain.mjs';
 
 // These markers represent approximate neighborhood centers, not listing locations.
 const locations = [
@@ -15,6 +15,17 @@ const locations = [
 const initialYaw = -.16;
 const initialPitch = .91;
 const sceneLength = 30;
+const maxZoom = 12;
+const zoomStep = 1.4;
+
+function groundOffset(view, x, y) {
+  const horizontal = (x - view.width / 2) / view.scale;
+  const vertical = (y - view.height / 2) / (view.scale * view.sinPitch);
+  return {
+    x:view.cosYaw * horizontal + view.sinYaw * vertical,
+    z:view.cosYaw * vertical - view.sinYaw * horizontal,
+  };
+}
 const lighting = {sunrise: .14, daylight: .48, sunset: .86};
 
 function sunAt(phase) {
@@ -69,6 +80,9 @@ export async function mountPhuketMap(stage) {
   const status = document.querySelector('#island-map-status');
   const controls = stage.querySelector('.island-controls');
   const compass = stage.querySelector('.island-north');
+  const zoomLevel = stage.querySelector('#island-zoom-level');
+  const zoomOut = controls.querySelector('[data-map-action="zoom-out"]');
+  const zoomIn = controls.querySelector('[data-map-action="zoom-in"]');
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
   for (const area of locations.map(([name]) => name).sort((a, b) => a.localeCompare(b, 'en'))) {
@@ -80,6 +94,9 @@ export async function mountPhuketMap(stage) {
   let yaw = initialYaw;
   let pitch = initialPitch;
   let zoom = 1;
+  let centerX = 0;
+  let centerZ = 0;
+  let cameraFrame = 0;
   let is3D = true;
   let visible = false;
   let frame = 0;
@@ -92,7 +109,7 @@ export async function mountPhuketMap(stage) {
     is3D = false;
     yaw = 0;
     pitch = Math.PI / 2;
-    zoom = 1;
+    stage.dataset.flat = '';
     const replacement = canvas.cloneNode();
     replacement.removeAttribute('data-interactive');
     canvas.replaceWith(replacement);
@@ -100,14 +117,12 @@ export async function mountPhuketMap(stage) {
     draw = makeFlatRenderer(canvas, terrain);
     for (const pin of markers) pin.height = 0;
     light.hidden = true;
-    controls.hidden = true;
     status.textContent = '';
   }
 
   try {
     draw = makeTerrainRenderer(canvas, terrain.pixels);
     for (const pin of markers) pin.height = terrain.heightAt(pin.u, pin.v);
-    controls.hidden = false;
     light.hidden = false;
     canvas.dataset.interactive = '';
     status.textContent = '';
@@ -115,11 +130,15 @@ export async function mountPhuketMap(stage) {
     useFlatMap();
   }
 
+  stage.dataset.ready = '';
+  controls.hidden = false;
+  zoomLevel.hidden = false;
+  document.querySelector('#island-touch-help').hidden = false;
   compass.hidden = false;
   const view = () => {
     const {width, height} = viewport;
     const scale = Math.min(width * 1.02, height * .83 / Math.sin(pitch)) * zoom;
-    return {width, height, scale, cosYaw:Math.cos(yaw), sinYaw:Math.sin(yaw),
+    return {width, height, scale, centerX, centerZ, cosYaw:Math.cos(yaw), sinYaw:Math.sin(yaw),
       cosPitch:Math.cos(pitch), sinPitch:Math.sin(pitch)};
   };
 
@@ -127,7 +146,40 @@ export async function mountPhuketMap(stage) {
     if (!viewport?.width || !viewport.height) return;
     placePins(markers, view());
     compass.firstElementChild.style.transform = `rotate(${-yaw}rad)`;
+    zoomLevel.textContent = `${Number(zoom.toFixed(1))}×`;
+    zoomOut.disabled = zoom === 1;
+    zoomIn.disabled = zoom === maxZoom;
+    stage.toggleAttribute('data-zoomed', zoom > 1);
     render(performance.now());
+  }
+
+  function requestCameraUpdate() {
+    if (cameraFrame) return;
+    cameraFrame = requestAnimationFrame(() => {
+      cameraFrame = 0;
+      updateCamera();
+    });
+  }
+
+  function groundAt(x, y) {
+    const offset = groundOffset(view(), x, y);
+    return {x:centerX + offset.x, z:centerZ + offset.z};
+  }
+
+  function reposition(zoomFactor, ground, x, y) {
+    zoom = Math.min(maxZoom, Math.max(1, zoomFactor));
+    const offset = groundOffset(view(), x, y);
+    // Keep the island and its surroundings within reach at every zoom level.
+    const range = Math.min(1, (zoom - 1) * 1.4);
+    const xLimit = mapWidth * .46 * range;
+    const zLimit = .49 * range;
+    centerX = Math.min(xLimit, Math.max(-xLimit, ground.x - offset.x));
+    centerZ = Math.min(zLimit, Math.max(-zLimit, ground.z - offset.z));
+    requestCameraUpdate();
+  }
+
+  function zoomAt(factor, x = viewport.width / 2, y = viewport.height / 2) {
+    reposition(zoom * factor, groundAt(x, y), x, y);
   }
 
   function resize() {
@@ -170,30 +222,113 @@ export async function mountPhuketMap(stage) {
     if (isPlaying()) frame = requestAnimationFrame(animate);
   }
 
-  const setZoom = value => { zoom = Math.max(1, Math.min(1.75, value)); };
   controls.addEventListener('click', event => {
+    if (!viewport) return;
     const action = event.target.closest('button')?.dataset.mapAction;
     if (action === 'rotate-left') yaw -= .36;
     if (action === 'rotate-right') yaw += .36;
-    if (action === 'zoom-in') setZoom(zoom * 1.2);
-    if (action === 'zoom-out') setZoom(zoom / 1.2);
-    if (action === 'reset') { yaw = initialYaw; pitch = initialPitch; zoom = 1; }
-    updateCamera();
+    if (action === 'zoom-in') zoomAt(zoomStep);
+    if (action === 'zoom-out') zoomAt(1 / zoomStep);
+    if (action === 'reset') {
+      yaw = is3D ? initialYaw : 0;
+      pitch = is3D ? initialPitch : Math.PI / 2;
+      zoom = 1;
+      centerX = 0;
+      centerZ = 0;
+    }
+    requestCameraUpdate();
   });
 
-  let drag;
-  canvas.addEventListener('pointerdown', event => {
-    if (!is3D || !event.isPrimary || event.button !== 0) return;
-    canvas.setPointerCapture(event.pointerId);
-    drag = {x:event.clientX, y:event.clientY, yaw, pitch};
+  const pointers = new Map();
+  let gesture;
+  let suppressPinClick = false;
+
+  function localPoint(event) {
+    const {left, top} = stage.getBoundingClientRect();
+    return {x:event.clientX - left, y:event.clientY - top};
+  }
+
+  function gestureCenter() {
+    const [first, second] = pointers.values();
+    if (!second) return {...first, distance:0};
+    return {x:(first.x + second.x) / 2, y:(first.y + second.y) / 2,
+      distance:Math.hypot(first.x - second.x, first.y - second.y)};
+  }
+
+  function beginGesture() {
+    if (!pointers.size) {
+      gesture = null;
+      return;
+    }
+    const point = gestureCenter();
+    gesture = {...point, zoom, yaw, pitch, ground:groundAt(point.x, point.y)};
+  }
+
+  stage.addEventListener('pointerdown', event => {
+    if (!viewport || event.button !== 0 || pointers.size >= 2 ||
+        event.target.closest('.island-controls')) return;
+    if (!pointers.size) suppressPinClick = false;
+    pointers.set(event.pointerId, localPoint(event));
+    beginGesture();
+    if (pointers.size === 2) {
+      suppressPinClick = true;
+      for (const id of pointers.keys()) stage.setPointerCapture(id);
+    }
   });
-  canvas.addEventListener('pointermove', event => {
-    if (!drag || !event.isPrimary) return;
-    yaw = drag.yaw + (event.clientX - drag.x) * .008;
-    pitch = Math.max(.63, Math.min(1.35, drag.pitch + (event.clientY - drag.y) * .006));
-    updateCamera();
+
+  stage.addEventListener('pointermove', event => {
+    if (!pointers.has(event.pointerId)) return;
+    pointers.set(event.pointerId, localPoint(event));
+    const point = gestureCenter();
+    if (pointers.size === 2) {
+      reposition(gesture.zoom * point.distance / Math.max(1, gesture.distance),
+        gesture.ground, point.x, point.y);
+      return;
+    }
+
+    const dx = point.x - gesture.x;
+    const dy = point.y - gesture.y;
+    if (!gesture.moving && Math.hypot(dx, dy) < 5) return;
+    gesture.moving = true;
+    suppressPinClick = true;
+    if (!stage.hasPointerCapture(event.pointerId)) stage.setPointerCapture(event.pointerId);
+
+    if (gesture.zoom > 1) {
+      reposition(gesture.zoom, gesture.ground, point.x, point.y);
+    } else if (is3D) {
+      yaw = gesture.yaw + dx * .008;
+      pitch = Math.max(.63, Math.min(1.35, gesture.pitch + dy * .006));
+      requestCameraUpdate();
+    }
   });
-  canvas.addEventListener('lostpointercapture', () => { drag = undefined; });
+
+  function finishPointer(event) {
+    if (pointers.delete(event.pointerId)) beginGesture();
+  }
+
+  stage.addEventListener('pointerup', finishPointer);
+  stage.addEventListener('pointercancel', finishPointer);
+  stage.addEventListener('pointerleave', event => {
+    if (!stage.hasPointerCapture(event.pointerId)) finishPointer(event);
+  });
+  stage.addEventListener('click', event => {
+    if (suppressPinClick && event.detail && event.target.closest('.island-pin')) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  });
+  stage.addEventListener('wheel', event => {
+    if (!event.ctrlKey || !viewport) return;
+    event.preventDefault();
+    const {x, y} = localPoint(event);
+    const pixels = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 100 : 1);
+    zoomAt(Math.exp(-pixels * .004), x, y);
+  }, {passive:false});
+  stage.addEventListener('dblclick', event => {
+    if (!viewport || event.target.closest('a, button')) return;
+    const {x, y} = localPoint(event);
+    zoomAt(zoomStep, x, y);
+  });
   canvas.addEventListener('webglcontextlost', event => {
     event.preventDefault();
     useFlatMap();
