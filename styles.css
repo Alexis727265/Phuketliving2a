@@ -339,3 +339,127 @@
 .photo-preview .photo-description {
   width: 100%;
 }
+
+.island-map {
+  margin: 0 0 clamp(28px, 5vw, 60px);
+  overflow: hidden;
+  border: 1px solid #d9dfd6;
+  border-radius: 18px;
+  background: #f6f5ee;
+  color: #17342e;
+  scroll-margin-top: 100px;
+}
+
+.island-map-head, .island-map-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px 24px;
+  padding: 16px clamp(14px, 3vw, 28px);
+}
+
+.island-map-head h3 { margin: 0 0 3px; font-size: clamp(1.2rem, 2.6vw, 1.65rem); }
+.island-map-head p, .island-map-foot p { margin: 0; }
+.island-map-head label { display: flex; align-items: center; gap: 8px; font-weight: 650; font-size: .85rem; }
+.island-map select {
+  min-block-size: 44px;
+  inline-size: auto;
+  min-inline-size: 0;
+  padding: 6px 10px;
+  border: 1px solid #a6b8ad;
+  border-radius: 7px;
+  background: #fffdf6;
+  color: #17342e;
+}
+.island-map [hidden] { display: none !important; }
+
+.island-stage {
+  position: relative;
+  isolation: isolate;
+  height: clamp(365px, 62vw, 650px);
+  overflow: hidden;
+  background: radial-gradient(ellipse at center, #227f84, #103d51 75%);
+}
+
+.island-stage canvas, .island-pins { position: absolute; inset: 0; width: 100%; height: 100%; }
+.island-stage canvas[data-interactive] { cursor: grab; touch-action: pan-y; }
+.island-stage canvas[data-interactive]:active { cursor: grabbing; }
+.island-pins { pointer-events: none; }
+.island-pin {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  min-height: 36px;
+  padding: 0 5px;
+  text-decoration: none;
+  pointer-events: auto;
+}
+.island-pin span {
+  display: block;
+  padding: 4px 8px;
+  border: 1px solid #dce6cd;
+  border-radius: 16px;
+  background: #103832;
+  color: #fff9e9;
+  font-size: clamp(.67rem, 1.45vw, .82rem);
+  font-weight: 690;
+  line-height: 1.1;
+  white-space: nowrap;
+  box-shadow: 0 2px 9px #081e24aa;
+}
+.island-pin:hover span, .island-pin:focus-visible span { background: #f3d9a8; color: #14332d; }
+
+.island-north, .island-controls {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: #fff9e9;
+}
+.island-north {
+  top: 12px;
+  right: 12px;
+  padding: 6px 10px;
+  border: 1px solid #ffffff60;
+  border-radius: 20px;
+  background: #0b3036e8;
+  font-size: .75rem;
+  font-weight: 750;
+}
+.island-north span { font-size: 1rem; }
+.island-controls { bottom: 12px; left: 12px; }
+.island-controls button {
+  width: 42px;
+  height: 42px;
+  border: 1px solid #ffffff60;
+  border-radius: 8px;
+  background: #0b3036f0;
+  color: inherit;
+  font: 700 1.25rem/1 system-ui, sans-serif;
+  cursor: pointer;
+}
+.island-controls button:hover { background: #256458; }
+.island-stage [role="status"] {
+  position: absolute;
+  inset: 50% 12px auto;
+  margin: 0;
+  text-align: center;
+  transform: translateY(-50%);
+  color: #fff9e9;
+  pointer-events: none;
+}
+.island-map-foot form { display: flex; gap: 8px; }
+.island-map-foot p { color: #38554d; font-size: .75rem; }
+.island-map-foot a { text-decoration: underline; }
+@media (max-width: 540px) {
+  .island-map-head, .island-map-foot { column-gap: 10px; }
+  .island-map-foot form { width: 100%; }
+  .island-map-foot select { flex: 1; }
+  .island-controls { bottom: 8px; left: 8px; gap: 4px; }
+  .island-controls button { width: 38px; height: 38px; }
+}

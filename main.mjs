@@ -27,6 +27,31 @@ function clearFilters(){filterForm.reset();syncAreaPicker();$('#sort').value='ne
 function setFilter(values){filterForm.reset();savedOnly=false;for(const [key,value]of Object.entries(values)){if(key==='area')selectAreas([value]);else if(filterForm.elements[key])filterForm.elements[key].value=value;}syncAreaPicker();page=1;search();$('#explore').scrollIntoView();}
 const areaQuery = $('#area-query');
 
+function goToMapArea(area) {
+  const url = new URL('/', location.origin);
+  url.searchParams.set('area', area);
+  url.hash = 'explore';
+  history.pushState(null, '', url);
+  areaQuery.value = '';
+  setFilter({area});
+  $('#explore').focus({preventScroll:true});
+}
+
+const mapAreaForm = $('#island-area-form');
+mapAreaForm.onsubmit = event => {
+  event.preventDefault();
+  goToMapArea(new FormData(mapAreaForm).get('area'));
+};
+
+const mapStage = $('#island-stage');
+const mapObserver = new IntersectionObserver(([entry]) => {
+  if (!entry.isIntersecting) return;
+  mapObserver.disconnect();
+  import('./phuket-map.mjs').then(({mountPhuketMap}) => mountPhuketMap(mapStage))
+    .catch(() => { $('#island-map-status').textContent = 'Map unavailable. Browse all Phuket areas below.'; });
+}, {rootMargin: '180px'});
+mapObserver.observe(mapStage);
+
 function syncAreaPicker() {
   const query = areaQuery.value.trim().toLowerCase();
   const matchKey = areaOptionKey(query);
@@ -90,7 +115,7 @@ $('#filters-open').onclick=()=>openFilters(true);$('#filters-close').onclick=()=
 filterForm.addEventListener('submit',e=>{e.preventDefault();page=1;search();openFilters(false);});filterForm.addEventListener('input',event=>{if(event.target===areaQuery)return;clearTimeout(searchTimer);searchTimer=setTimeout(()=>{page=1;search();},280);});$('#clear-filters').onclick=clearFilters;$('#sort').onchange=()=>{page=1;search();};$('#budget-slider').oninput=()=>{const slider=$('#budget-slider');const any=slider.value===slider.max;filterForm.elements.max.value=any?'':slider.value;$('#budget-output').textContent=any?'Any budget':'฿'+Number(slider.value).toLocaleString();};$('#view-toggle').onclick=()=>{viewList=!viewList;$('#results').classList.toggle('list-view',viewList);$('#view-toggle').setAttribute('aria-label',viewList?'Switch to grid view':'Switch to list view');$('#view-toggle').textContent=viewList?'⊞':'☷';};
 $('#hero-search').onsubmit=e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.currentTarget));setFilter({area:f.location,offer:f.offer,beds:f.beds});};
 $('#saved-open').onclick=()=>{if(currentProperty){showHome();history.pushState(null,'','/');}savedOnly=!savedOnly;page=1;search();$('#explore').scrollIntoView();};
-document.addEventListener('click',e=>{const fav=e.target.closest('[data-favorite]');if(fav){const id=fav.dataset.favorite;favorites.has(id)?favorites.delete(id):favorites.add(id);syncFavorites();if(savedOnly&&!currentProperty)search();return;}const p=e.target.closest('[data-property]');if(p&&!e.metaKey&&!e.ctrlKey){e.preventDefault();openProperty(p.dataset.property);return;}const s=e.target.closest('[data-share]');if(s){const p=cache.get(s.dataset.share);if(p)share(p);return;}const area=e.target.closest('[data-area]');if(area&&!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&!e.altKey){e.preventDefault();setFilter({area:area.dataset.area});}const close=e.target.closest('[data-close]');if(close)close.closest('dialog').close();});
+document.addEventListener('click',e=>{const fav=e.target.closest('[data-favorite]');if(fav){const id=fav.dataset.favorite;favorites.has(id)?favorites.delete(id):favorites.add(id);syncFavorites();if(savedOnly&&!currentProperty)search();return;}const p=e.target.closest('[data-property]');if(p&&!e.metaKey&&!e.ctrlKey){e.preventDefault();openProperty(p.dataset.property);return;}const s=e.target.closest('[data-share]');if(s){const p=cache.get(s.dataset.share);if(p)share(p);return;}const area=e.target.closest('[data-area]');if(area&&!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&!e.altKey){e.preventDefault();if(area.closest('#phuket-map'))goToMapArea(area.dataset.area);else setFilter({area:area.dataset.area});}const close=e.target.closest('[data-close]');if(close)close.closest('dialog').close();});
 $('#menu').onclick=()=>{const open=$('#navigation').classList.toggle('open');$('#menu').setAttribute('aria-expanded',String(open));$('#menu').textContent=open?'✕':'☰';};$('#navigation').onclick=()=>{$('#navigation').classList.remove('open');$('#menu').setAttribute('aria-expanded','false');$('#menu').textContent='☰';};window.addEventListener('scroll',()=>$('#header').classList.toggle('scrolled',scrollY>30),{passive:true});
 $('#photo-credits-open').onclick=()=>{let dialog=$('#photo-credits-dialog');if(!dialog){dialog=document.createElement('dialog');dialog.id='photo-credits-dialog';dialog.setAttribute('aria-labelledby','photo-credits-title');document.body.append(dialog);}dialog.innerHTML='<div class="dialog-heading"><h2 id="photo-credits-title">Photo credits</h2><button class="icon-btn" data-close aria-label="Close photo credits">✕</button></div><p>Area and collection images are credited below. Collection photos are illustrative. Images are resized and may be cropped for display. Report copyright concerns through our <a href="/terms#copyright">copyright contact</a>.</p>'+photoCredits.map(p=>`<p class="photo-credit"><a href="${esc(p.source)}" target="_blank" rel="noopener">${esc(p.key==='bang-tao'?'Bang Tao Beach (area guide)':p.key.replace(/-/g,' '))}</a> — ${esc(p.author)} · <a href="${esc(p.licenseUrl)}" target="_blank" rel="noopener">${esc(p.license)}</a></p>`).join('');dialog.showModal();};
 function propertyId(){return location.pathname.match(/^\/property\/([a-f0-9-]{36})\/?$/i)?.[1]||new URL(location.href).searchParams.get('property');}
