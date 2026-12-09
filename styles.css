@@ -400,20 +400,46 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  min-width: 34px;
-  min-height: 36px;
-  padding: 0 5px;
+  width: max-content;
+  height: 36px;
+  padding-left: var(--leader, 0px);
   text-decoration: none;
   pointer-events: auto;
 }
+.island-pin[data-side="left"] {
+  padding: 0 var(--leader) 0 0;
+}
+.island-pin::before, .island-pin::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: var(--leader);
+  height: 1px;
+  background: #fff4d9e0;
+  box-shadow: 0 1px 2px #1025229c;
+}
+.island-pin::after {
+  width: 9px;
+  height: 9px;
+  margin: -4px;
+  background: #ffd276;
+  border-radius: 50%;
+  border: 1.5px solid white;
+  box-shadow: 0 0 0 3px #092f3d66, 0 1px 5px #082b32;
+}
+.island-pin[data-side="left"]::before, .island-pin[data-side="left"]::after {
+  left: auto;
+  right: 0;
+}
 .island-pin span {
   display: block;
-  padding: 4px 8px;
-  border: 1px solid #dce6cd;
+  padding: 5px 10px;
+  border: 1px solid #fff8daad;
   border-radius: 16px;
-  background: #103832;
+  background: #062e36ed;
   color: #fff9e9;
-  font-size: clamp(.67rem, 1.45vw, .82rem);
+  font-size: clamp(.72rem, 1.45vw, .84rem);
   font-weight: 690;
   line-height: 1.1;
   white-space: nowrap;
@@ -429,10 +455,30 @@
   color: #fff9e9;
 }
 .island-north { right: 12px; }
-.island-zoom-level { left: 12px; }
+.island-zoom-level { left: 111px; pointer-events: none; }
+.island-label-toggle {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 42px;
+  width: 92px;
+  border: 1px solid #ffffff82;
+  border-radius: 22px;
+  color: #fff9e9;
+  background: #0b3036e8;
+  font: 650 .8rem/1 var(--sans);
+  cursor: pointer;
+}
+.island-label-toggle[aria-pressed="true"] .eye-slash { display: none; }
+@media (hover: hover) { .island-label-toggle:hover { border-color: white; background: #18535b; } }
+.island-label-toggle[aria-pressed="false"] { background: #fff9e9; color: #0c353c; }
 .island-north, .island-zoom-level {
   top: 12px;
-  min-height: 29px;
+  height: 38px;
   padding: 6px 10px;
   border: 1px solid #ffffff60;
   border-radius: 20px;

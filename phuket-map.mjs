@@ -54,19 +54,34 @@ function makePin(pins, name, lon, lat) {
   return {link, u, v};
 }
 
-function placePins(pins, view) {
+function placePins(pins, view, zoom) {
   const occupied = [];
   for (const pin of pins) {
     const [x, y] = project(view, pin.u, pin.v, pin.height);
-    const box = {left: x - pin.width / 2, right: x + pin.width / 2, top: y - 25, bottom: y + 11};
-    const offscreen = box.left < 4 || box.right > view.width - 4 ||
-      box.top < 6 || box.bottom > view.height - 60;
-    const collision = occupied.some(other =>
-      box.left < other.right && box.right > other.left && box.top < other.bottom && box.bottom > other.top);
-    pin.link.hidden = offscreen || collision;
-    if (pin.link.hidden) continue;
-    pin.link.style.transform = `translate(${x}px, ${y}px) translate(-50%, -70%)`;
-    occupied.push(box);
+    const offset = x - view.width / 2;
+    // Set the names out over the sea in the overview. At higher zoom,
+    // bring them back in beside their dots so they stay on the map.
+    const ideal = Math.min(view.scale * .16, view.scale * .225 - Math.abs(offset));
+    const gap = Math.max(12, ideal * Math.max(0, 2 - zoom) / zoom);
+    const preferred = offset < 0 ? -1 : 1;
+    let placed = false;
+    for (const side of [preferred, -preferred]) {
+      const room = side < 0 ? x : view.width - x;
+      const line = Math.min(gap, room - pin.width - 5);
+      if (line < 8) continue;
+      const end = x + side * (pin.width + line);
+      const box = {left: Math.min(x, end) - 4, right: Math.max(x, end) + 4, top: y - 18, bottom: y + 18};
+      if (box.left < 0 || box.right > view.width || box.top < 54 || box.bottom > view.height - 60) continue;
+      if (occupied.some(other => box.left < other.right && box.right > other.left &&
+          box.top < other.bottom && box.bottom > other.top)) continue;
+      pin.link.dataset.side = side < 0 ? 'left' : 'right';
+      pin.link.style.setProperty('--leader', line + 'px');
+      pin.link.style.transform = `translate(${Math.min(x, end)}px, ${y - 18}px)`;
+      occupied.push(box);
+      placed = true;
+      break;
+    }
+    pin.link.hidden = !placed;
   }
 }
 
@@ -79,6 +94,7 @@ export async function mountPhuketMap(stage) {
   const areaChoice = areaForm.elements.area;
   const status = document.querySelector('#island-map-status');
   const controls = stage.querySelector('.island-controls');
+  const labels = stage.querySelector('.island-label-toggle');
   const compass = stage.querySelector('.island-north');
   const zoomLevel = stage.querySelector('#island-zoom-level');
   const zoomOut = controls.querySelector('[data-map-action="zoom-out"]');
@@ -121,7 +137,7 @@ export async function mountPhuketMap(stage) {
   }
 
   try {
-    draw = makeTerrainRenderer(canvas, terrain.pixels);
+    draw = makeTerrainRenderer(canvas, terrain);
     for (const pin of markers) pin.height = terrain.heightAt(pin.u, pin.v);
     light.hidden = false;
     canvas.dataset.interactive = '';
@@ -133,18 +149,25 @@ export async function mountPhuketMap(stage) {
   stage.dataset.ready = '';
   controls.hidden = false;
   zoomLevel.hidden = false;
+  labels.hidden = false;
+  labels.addEventListener('click', () => {
+    const show = labels.getAttribute('aria-pressed') !== 'true';
+    labels.setAttribute('aria-pressed', String(show));
+    pins.hidden = !show;
+    if (show) resize();
+  });
   document.querySelector('#island-touch-help').hidden = false;
   compass.hidden = false;
   const view = () => {
     const {width, height} = viewport;
-    const scale = Math.min(width * 1.02, height * .83 / Math.sin(pitch)) * zoom;
+    const scale = Math.min(width * 1.17, height * .83 / Math.sin(pitch)) * zoom;
     return {width, height, scale, centerX, centerZ, cosYaw:Math.cos(yaw), sinYaw:Math.sin(yaw),
       cosPitch:Math.cos(pitch), sinPitch:Math.sin(pitch)};
   };
 
   function updateCamera() {
     if (!viewport?.width || !viewport.height) return;
-    placePins(markers, view());
+    if (!pins.hidden) placePins(markers, view(), zoom);
     compass.firstElementChild.style.transform = `rotate(${-yaw}rad)`;
     zoomLevel.textContent = `${Number(zoom.toFixed(1))}×`;
     zoomOut.disabled = zoom === 1;
@@ -186,12 +209,12 @@ export async function mountPhuketMap(stage) {
     const {clientWidth:width, clientHeight:height} = stage;
     if (!width || !height) return;
     viewport = {width, height};
-    const density = Math.min(devicePixelRatio || 1, 1.5, 1330 / width);
+    const density = Math.min(devicePixelRatio || 1, 2, 1800 / width, Math.sqrt(1800000 / (width * height)));
     canvas.width = Math.round(width * density);
     canvas.height = Math.round(height * density);
-    for (const marker of markers) {
-      marker.link.hidden = false;
-      marker.width = marker.link.getBoundingClientRect().width + 2;
+    if (!pins.hidden) {
+      for (const marker of markers) marker.link.hidden = false;
+      for (const marker of markers) marker.width = marker.link.firstElementChild.getBoundingClientRect().width;
     }
     updateCamera();
   }
@@ -266,7 +289,7 @@ export async function mountPhuketMap(stage) {
 
   stage.addEventListener('pointerdown', event => {
     if (!viewport || event.button !== 0 || pointers.size >= 2 ||
-        event.target.closest('.island-controls')) return;
+        event.target.closest('button, .island-controls')) return;
     if (!pointers.size) suppressPinClick = false;
     pointers.set(event.pointerId, localPoint(event));
     beginGesture();

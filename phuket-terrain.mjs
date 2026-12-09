@@ -19,7 +19,9 @@ export function project(view, u, v, elevation = 0) {
 export async function loadTerrain() {
   const img = new Image();
   img.src = '/phuket-terrain.png';
-  await img.decode();
+  const surface = new Image();
+  surface.src = '/phuket-surface.webp';
+  const [, detailed] = await Promise.all([img.decode(), surface.decode().then(() => surface, () => null)]);
 
   const raster = document.createElement('canvas');
   raster.width = img.naturalWidth;
@@ -35,7 +37,7 @@ export async function loadTerrain() {
     return (pixels.data[offset] * 256 + pixels.data[offset + 1]) / 10;
   }
 
-  return {pixels, heightAt};
+  return {pixels, heightAt, surface: detailed ?? reliefMap(pixels, heightAt)};
 }
 
 const edgeFade = `
@@ -48,96 +50,115 @@ float terrainCoverage(vec2 uv) {
 const vertexSource = `#version 300 es
 precision highp float;
 in vec2 aUV;
-uniform sampler2D uTerrain;
+uniform highp sampler2D uTerrain;
 uniform vec4 uView;
 uniform vec2 uScale;
 uniform vec2 uCenter;
+uniform vec4 uWindow;
 out vec2 vUV;
 ${edgeFade}
 void main() {
-  vec2 world = (aUV - .5) * vec2(${mapWidth}, 1.0) - uCenter;
-  vec2 bits = texture(uTerrain, aUV).rg * 255.0;
-  float height = terrainCoverage(aUV) * dot(bits, vec2(256.0, 1.0)) * ${elevationScale / 10};
+  vec2 uv = uWindow.xy + uWindow.zw * aUV;
+  vec2 world = (uv - .5) * vec2(${mapWidth}, 1.0) - uCenter;
+  vec2 bits = texture(uTerrain, uv).rg * 255.0;
+  float height = terrainCoverage(uv) * dot(bits, vec2(256.0, 1.0)) * ${elevationScale / 10};
   vec2 turned = vec2(uView.x * world.x - uView.y * world.y,
                      uView.y * world.x + uView.x * world.y);
   gl_Position = vec4(vec2(turned.x, height * uView.z - turned.y * uView.w) * uScale,
                      -(turned.y * uView.z + height * uView.w) * .35, 1.0);
-  vUV = aUV;
+  vUV = uv;
 }`;
 
 const fragmentSource = `#version 300 es
 precision highp float;
 in vec2 vUV;
-uniform sampler2D uTerrain;
+uniform highp sampler2D uTerrain;
+uniform sampler2D uSurface;
+uniform sampler2D uNoise;
 uniform vec3 uSun;
 uniform float uTime;
+uniform vec2 uPixel;
+uniform vec4 uView;
 out vec4 outColor;
-${edgeFade}
 
-float hash(vec2 p) {
-  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-}
-float noise(vec2 p) {
-  vec2 i = floor(p), f = fract(p);
-  vec2 t = f * f * (3.0 - 2.0 * f);
-  return mix(mix(hash(i), hash(i + vec2(1,0)), t.x),
-             mix(hash(i + vec2(0,1)), hash(i + vec2(1,1)), t.x), t.y);
-}
 float elevation(vec2 uv) {
-  return dot(texture(uTerrain, uv).rg * 255.0, vec2(25.6, .1));
+  return dot(textureLod(uTerrain, uv, 0.0).rg * 255.0, vec2(25.6, .1));
 }
-vec3 landColor(float tile) {
-  if (tile < 15.0) return vec3(.20, .37, .22);
-  if (tile < 35.0) return vec3(.37, .50, .30);
-  if (tile < 45.0) return vec3(.53, .56, .34);
-  if (tile < 55.0) return vec3(.59, .55, .47);
-  if (tile < 65.0) return vec3(.76, .68, .51);
-  if (tile > 90.0) return vec3(.28, .45, .32);
-  return vec3(.42, .51, .37);
+
+// Compute the noise gradients before branching at the coast. GPUs can
+// otherwise select the wrong mip level at the edge of a beach.
+vec2 gradX, gradY;
+vec2 field(vec2 position, vec2 scale) {
+  return textureGrad(uNoise, position, gradX * scale, gradY * scale).rg;
 }
-void main() {
-  ivec2 size = textureSize(uTerrain, 0);
-  ivec2 cell = clamp(ivec2(vUV * vec2(size)), ivec2(0), size - 1);
-  float cover = texelFetch(uTerrain, cell, 0).b * 255.0;
-  bool outside = any(lessThan(vUV, vec2(0))) || any(greaterThan(vUV, vec2(1)));
-  float tile = outside ? 95.0 : cover;
-  float coverage = terrainCoverage(vUV);
-  float nearLand = exp(-tile * .057) * coverage;
-  float shore = exp(-tile * .25) * coverage;
-  float warmth = 1.0 - smoothstep(.18, .76, uSun.y);
-  vec3 deep = mix(vec3(.047, .233, .295), vec3(.11, .195, .30), warmth);
-  vec3 color;
-  if (tile >= 128.0 && coverage > 0.0) {
-    vec2 delta = 2.0 / vec2(textureSize(uTerrain, 0));
-    float risingEast = elevation(vUV + vec2(delta.x,0)) - elevation(vUV - vec2(delta.x,0));
-    float risingSouth = elevation(vUV + vec2(0,delta.y)) - elevation(vUV - vec2(0,delta.y));
-    vec3 normal = normalize(vec3(-risingEast * .019, 1.0, -risingSouth * .019));
-    float direct = clamp(dot(normal, uSun), 0.05, 1.0);
-    float meters = elevation(vUV);
-    for (int i = 1; i <= 4; ++i) {
-      float stepSize = float(i) * .006;
-      float ahead = elevation(vUV + stepSize * vec2(uSun.x / .74, uSun.z));
-      direct *= 1.0 - .23 * smoothstep(0.0, 28.0, ahead - meters - stepSize * uSun.y * 8300.0);
-    }
-    float textureShade = (.84 + .23 * noise(vUV * 205.0) + .08 * noise(vUV * 590.0));
-    vec3 base = landColor(tile - 128.0) * textureShade;
-    vec3 lit = vec3(1.16, 1.12, 1.04) * (1.0 - warmth) + vec3(1.42, 1.01, .73) * warmth;
-    color = mix(deep, base * (vec3(.56, .62, .71) + direct * lit * .65), coverage);
-  } else {
-    vec3 shallow = mix(vec3(.13, .60, .58), vec3(.34, .57, .52), warmth);
-    vec2 flow = vUV * vec2(.74, 1.0);
-    float ripple = sin(flow.y * 390.0 + noise(flow * 91.0) * 5.0 + uTime * 1.8
-      + sin(flow.x * 180.0 - uTime * .9) * 1.4);
-    float waves = ripple * .014 + (noise(flow * 170.0 + vec2(uTime*.34, 0)) - .5) * .025;
-    float reflectedLight = (flow.x - .37 - uSun.x * .48 + (flow.y - .5) * .42) * 6.3;
-    float reflection = exp(-reflectedLight * reflectedLight);
-    float grain = pow(max(ripple, 0.0), 10.0) * (.31 + .69 * hash(floor(flow * 450.0)));
-    color = mix(deep, shallow, nearLand) + waves;
-    color += vec3(1.0,.55,.27) * reflection * warmth * (.075 + grain * .24);
-    color += vec3(.25,.37,.29) * shore * (.17 + .15 * ripple);
+
+vec3 hills(vec3 base, float dusk, vec2 p, float fine) {
+  vec2 stepUV = 1.15 / vec2(textureSize(uTerrain, 0));
+  vec2 dx = vec2(stepUV.x, 0.);
+  vec2 dz = vec2(0., stepUV.y);
+  float east = elevation(vUV + dx) - elevation(vUV - dx);
+  float south = elevation(vUV + dz) - elevation(vUV - dz);
+  vec3 normal = normalize(vec3(-east * .034, 1., -south * .034));
+  float direct = max(0., dot(normal, uSun));
+  float meters = elevation(vUV);
+  // Soft ridge shadows, in world coordinates so light follows the sun as the camera rotates.
+  float shade = 0.;
+  for (int i = 1; i <= 5; ++i) {
+    float d = float(i * i) * .0017;
+    float horizon = elevation(vUV + d * vec2(uSun.x / .74, uSun.z));
+    shade = max(shade, smoothstep(0., 32. + d * 2700., horizon - meters - d * uSun.y * 8300.));
   }
-  float edge = 1.0 - smoothstep(.30, 1.03, length((vUV - .5) * vec2(.74,1.0))) * .44;
-  outColor = vec4(color * edge, 1.0);
+  vec3 ambient = mix(vec3(.54, .65, .74), vec3(.62, .55, .68), dusk);
+  vec3 light = mix(vec3(.72, .68, .55), vec3(1.63, .90, .40), dusk);
+  vec3 color = base * (ambient + direct * (1. - .83 * shade) * light);
+  float canopy = field(p * 18.7, vec2(18.7)).g;
+  color *= 1. + (canopy - .5) * .26 + (fine - .5) * .23;
+  color += vec3(.12,.19,.23) * (1. - direct) * (.22 + .45 * dusk);
+  vec3 highlight = max(vec3(0.), color - .74);
+  return color - highlight * .55;
+}
+
+vec3 ocean(vec3 base, float dusk, vec2 p, float fine) {
+  // Crossed swells distort finer, wind-driven ripples. Mip filtering fades
+  // the small crests naturally as the camera pulls away.
+  vec2 swell = field(p * .28 + uTime * vec2(.0006, -.001), vec2(.28)) - .5;
+  vec2 wind = p * vec2(1.6, 5.9) + swell * .019;
+  vec2 wave = field(wind + vec2(.002, .008) * uTime, vec2(1.6, 5.9)) - .5;
+  vec2 chop = field(vec2(p.x * 5.3 - p.y * 2.1, p.y * 18.) +
+    wave * .014 - vec2(.004, .012) * uTime, vec2(5.7, 18.)) - .5;
+  float facets = dot(wave, vec2(.54,.46)) + .52 * chop.x + .20 * (fine - .5);
+  vec2 rotated = vec2(dot(p, vec2(uView.x, -uView.y)), dot(p, uView.yx));
+  float across = dot(uSun.xz, vec2(uView.x, -uView.y));
+  float offset = rotated.x - across * .44 + .22 * rotated.y + .045 * swell.x;
+  float reflection = exp(-offset * offset * 34.);
+  float path = exp(-offset * offset * 165.);
+  float sparkle = smoothstep(.095, .39, facets + .095 * swell.y);
+  float light = .94 + .085 * swell.x + .16 * facets + .04 * chop.y;
+  vec3 blue = mix(base, base * vec3(.94, .66, .78) + vec3(.066,.015,.045), dusk);
+  vec3 water = blue * light + vec3(.12, .33, .37) * max(0., facets) * .32;
+  water += vec3(.63,.89,1.) * sparkle * (.11 + .24 * (1. - dusk) * reflection);
+  water += dusk * vec3(1.,.55,.25) *
+    (.24 * reflection + .22 * path + (.46 * reflection + .88 * path) * sparkle + reflection * facets * .57);
+  return water;
+}
+
+void main() {
+  vec2 p = (vUV - .5) * vec2(.74, 1.);
+  gradX = dFdx(p);
+  gradY = dFdy(p);
+  vec3 base = texture(uSurface, vUV).rgb;
+  // Water is cyan in the surface palette. Blend the lighting models along the shore.
+  float water = smoothstep(.018, .20, base.b - base.r);
+  float dusk = 1. - smoothstep(.29, .78, uSun.y);
+  float fine = texture(uNoise, p * 43.).r;
+  vec3 color;
+  if (water > .995) color = ocean(base, dusk, p, fine);
+  else if (water < .005) color = hills(base, dusk, p, fine);
+  else color = mix(hills(base, dusk, p, fine), ocean(base, dusk, p, fine), water);
+  vec2 screen = gl_FragCoord.xy * uPixel - .5;
+  color *= 1.05 - .63 * dot(screen, screen);
+  color += vec3(1., .57, .33) * dusk * .065 * smoothstep(.16, .5, screen.y);
+  outColor = vec4(color, 1.);
 }`;
 
 function compile(gl, type, source) {
@@ -153,7 +174,7 @@ function compile(gl, type, source) {
 }
 
 function terrainMesh() {
-  const columns = 258;
+  const columns = 256;
   const rows = 344;
   const vertices = new Float32Array((columns + 3) * (rows + 3) * 2);
   const triangles = new Uint32Array((columns + 2) * (rows + 2) * 6);
@@ -178,7 +199,7 @@ function terrainMesh() {
   return {vertices, triangles};
 }
 
-export function makeTerrainRenderer(canvas, pixels) {
+export function makeTerrainRenderer(canvas, {pixels, surface}) {
   const gl = canvas.getContext('webgl2', {antialias:false, alpha:false, powerPreference:'low-power'});
   if (!gl) throw new Error('WebGL 2 is unavailable');
 
@@ -195,7 +216,7 @@ export function makeTerrainRenderer(canvas, pixels) {
   gl.useProgram(program);
   gl.enable(gl.DEPTH_TEST);
   gl.clearColor(.05, .18, .24, 1);
-  const uniforms = Object.fromEntries(['uView', 'uScale', 'uCenter', 'uSun', 'uTime']
+  const uniforms = Object.fromEntries(['uView', 'uScale', 'uCenter', 'uSun', 'uTime', 'uWindow', 'uPixel', 'uSurface', 'uNoise']
     .map(name => [name, gl.getUniformLocation(program, name)]));
 
   const {vertices, triangles} = terrainMesh();
@@ -214,19 +235,65 @@ export function makeTerrainRenderer(canvas, pixels) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
 
+  // Keep the atlas within the texture limit on low-memory WebGL devices.
+  const limit = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+  if (surface.height > limit) {
+    const smaller = document.createElement('canvas');
+    smaller.width = Math.round(surface.width * limit / surface.height);
+    smaller.height = limit;
+    smaller.getContext('2d').drawImage(surface, 0, 0, smaller.width, smaller.height);
+    surface = smaller;
+  }
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, surface);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.uniform1i(uniforms.uSurface, 1);
+
+  const noise = new Uint8Array(256 * 256 * 2);
+  let seed = 742;
+  for (let i = 0; i < noise.length; i++) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    noise[i] = seed >>> 24;
+  }
+  gl.activeTexture(gl.TEXTURE2);
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, 256, 256, 0, gl.RG, gl.UNSIGNED_BYTE, noise);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.uniform1i(uniforms.uNoise, 2);
+
   return (view, sun, time) => {
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.uniform4f(uniforms.uView, view.cosYaw, view.sinYaw, view.cosPitch, view.sinPitch);
     gl.uniform2f(uniforms.uScale, 2 * view.scale / view.width, 2 * view.scale / view.height);
     gl.uniform2f(uniforms.uCenter, view.centerX, view.centerZ);
+    // At close range spend the same triangle budget on the visible terrain.
+    // Snap the smaller grid to elevation texels to avoid shimmer while panning.
+    const halfW = view.width / (2 * view.scale);
+    const halfH = view.height / (2 * view.scale * view.sinPitch) + .08 * view.cosPitch / view.sinPitch;
+    const extentX = (Math.abs(view.cosYaw) * halfW + Math.abs(view.sinYaw) * halfH) / mapWidth;
+    const extentZ = Math.abs(view.sinYaw) * halfW + Math.abs(view.cosYaw) * halfH;
+    const focusX = .5 + view.centerX / mapWidth;
+    const focusZ = .5 + view.centerZ;
+    const cropX = extentX < .245;
+    const cropZ = extentZ < .245;
+    gl.uniform4f(uniforms.uWindow,
+      cropX ? Math.round((focusX - .25) * pixels.width) / pixels.width : 0,
+      cropZ ? Math.round((focusZ - .25) * pixels.height) / pixels.height : 0,
+      cropX ? .5 : 1, cropZ ? .5 : 1);
+    gl.uniform2f(uniforms.uPixel, 1 / canvas.width, 1 / canvas.height);
     gl.uniform3fv(uniforms.uSun, sun);
     gl.uniform1f(uniforms.uTime, time);
     gl.drawElements(gl.TRIANGLES, triangles.length, gl.UNSIGNED_INT, 0);
   };
 }
 
-export function makeFlatRenderer(canvas, {pixels, heightAt}) {
+function reliefMap(pixels, heightAt) {
   const map = document.createElement('canvas');
   map.width = pixels.width;
   map.height = pixels.height;
@@ -243,13 +310,17 @@ export function makeFlatRenderer(canvas, {pixels, heightAt}) {
     }
   }
   context.putImageData(relief, 0, 0);
+  return map;
+}
+
+export function makeFlatRenderer(canvas, {surface}) {
   const output = canvas.getContext('2d');
   return view => {
     const fit = canvas.width / view.width;
-    output.fillStyle = '#0e4153';
+    output.fillStyle = '#073d5d';
     output.fillRect(0, 0, canvas.width, canvas.height);
     const left = view.width / 2 - view.scale * (mapWidth / 2 + view.centerX);
     const top = view.height / 2 - view.scale * (.5 + view.centerZ);
-    output.drawImage(map, left * fit, top * fit, view.scale * mapWidth * fit, view.scale * fit);
+    output.drawImage(surface, left * fit, top * fit, view.scale * mapWidth * fit, view.scale * fit);
   };
 }

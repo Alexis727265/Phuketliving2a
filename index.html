@@ -16,6 +16,11 @@
   <div class="island-stage" id="island-stage">
     <canvas id="island-terrain" aria-hidden="true"></canvas>
     <div class="island-pins" id="island-pins"></div>
+    <button type="button" class="island-label-toggle" aria-pressed="true" aria-controls="island-pins" hidden>
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+        <path d="M2 12Q12 -4 22 12Q12 28 2 12Z"/><circle cx="12" cy="12" r="3.6"/><path class="eye-slash" d="M3 3l18 18"/>
+      </svg>Labels
+    </button>
     <span class="island-zoom-level" id="island-zoom-level" aria-hidden="true" hidden>1×</span>
     <span class="island-north" aria-hidden="true" hidden><span>↑</span> N</span>
     <div class="island-controls" role="group" aria-label="Map view" hidden>
