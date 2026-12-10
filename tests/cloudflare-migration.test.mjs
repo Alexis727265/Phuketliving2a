@@ -216,7 +216,11 @@ test('rental guides publish scoped listings and canonical URLs without client re
   assert.doesNotMatch(await (await get('/rentals/under-50000-thb')).text(), /Monthly Patong condo/);
   assert.match(await (await get('/rentals/karon')).text(), /currently no published listings/);
   assert.equal((await get('/rentals/unknown')).status, 404);
-  assert.match(await (await get('/')).text(), /href="\/rentals\/kata"/);
+  assert.match(html, /href="\/rentals\/patong"/);
+  const homepage = await (await get('/')).text();
+  assert.doesNotMatch(homepage, /Browse Phuket rentals by area or budget|href="\/rentals\/kata"/);
+  assert.match(homepage, /Browse all Phuket areas/);
+  assert.match(homepage, /class="section collection-section"/);
   assert.match(await (await get('/sitemap.xml')).text(), /<loc>https:\/\/phuketliving\.cc\.cd\/rentals\/kata<\/loc>/);
 
   const previousOrigin = 'https://phuketliving.aleroy953.workers.dev';

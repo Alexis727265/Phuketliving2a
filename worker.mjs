@@ -3,7 +3,7 @@ import {property, search} from './cloudflare/store.mjs';
 import {priceOnRequest,displayPrice,displayPeriod} from './pricing.mjs';
 import {config} from './config.mjs';
 import {listingVideoUrl, validVideoPath, videoBucket} from './video.mjs';
-import {guideDirectory, homepageDescription, homepageTitle, rentalGuides, renderRentalGuide} from './rental-guides.mjs';
+import {homepageDescription, homepageTitle, rentalGuides, renderRentalGuide} from './rental-guides.mjs';
 const escapeHTML=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const clean=value=>String(value||'').replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu,'').trim();
 const headers={'x-content-type-options':'nosniff','referrer-policy':'no-referrer','x-frame-options':'DENY','permissions-policy':'camera=(),microphone=(),geolocation=()','strict-transport-security':'max-age=31536000; includeSubDomains','content-security-policy':`default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self'; font-src 'self'; img-src 'self' data: blob: ${config.url}; media-src 'self' blob: ${config.url}; connect-src 'self' ${config.url} ${config.url.replace(/\.supabase\.co$/, '.storage.supabase.co')} https://cloudflareinsights.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`};
@@ -133,9 +133,6 @@ if(!['/','/index.html','/admin','/studio','/studio/'].includes(u.pathname))retur
 let rendered = meta(html, {title: homepageTitle, description: homepageDescription, url: u.origin + '/', photo: new URL(config.heroImage, u.origin).href});
 if (['/admin','/studio','/studio/'].includes(route)) {
   rendered = rendered.replace('</head>', '<meta name="robots" content="noindex,nofollow"></head>');
-} else if (db) {
-  const browse = '<section class="section" aria-label="Rental guides">' + guideDirectory() + '</section>';
-  rendered = rendered.replace('<section class="section collection-section"', browse + '<section class="section collection-section"');
 }
 return respond(rendered);
 }};}
