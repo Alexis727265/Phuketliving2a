@@ -420,13 +420,13 @@
   box-shadow: 0 1px 2px #1025229c;
 }
 .island-pin::after {
-  width: 9px;
-  height: 9px;
-  margin: -4px;
+  width: 5px;
+  height: 5px;
+  margin: -2.5px;
   background: #ffd276;
   border-radius: 50%;
-  border: 1.5px solid white;
-  box-shadow: 0 0 0 3px #092f3d66, 0 1px 5px #082b32;
+  border: 1px solid white;
+  box-shadow: 0 0 0 1px #092f3d99, 0 1px 2px #082b32;
 }
 .island-pin[data-side="left"]::before, .island-pin[data-side="left"]::after {
   left: auto;
@@ -434,16 +434,16 @@
 }
 .island-pin span {
   display: block;
-  padding: 5px 10px;
+  padding: 2px 5px;
   border: 1px solid #fff8daad;
-  border-radius: 16px;
+  border-radius: 8px;
   background: #062e36ed;
   color: #fff9e9;
-  font-size: clamp(.72rem, 1.45vw, .84rem);
+  font-size: clamp(.66rem, 1vw, .72rem);
   font-weight: 690;
   line-height: 1.1;
   white-space: nowrap;
-  box-shadow: 0 2px 9px #081e24aa;
+  box-shadow: 0 1px 3px #081e2499;
 }
 .landmark-pin::after { background: #60e1df; }
 .landmark-pin span { border-color: #8ce8e4; max-width: min(140px, 32vw); white-space: normal; text-align: center; }
