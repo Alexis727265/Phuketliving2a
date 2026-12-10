@@ -122,11 +122,19 @@ vec3 ocean(vec3 base, float dusk, vec2 p, float fine) {
   // Crossed swells distort finer, wind-driven ripples. Mip filtering fades
   // the small crests naturally as the camera pulls away.
   vec2 swell = field(p * .28 + uTime * vec2(.0006, -.001), vec2(.28)) - .5;
-  vec2 wind = p * vec2(1.6, 5.9) + swell * .019;
+  // World-space crests travel at different speeds. Fade subpixel waves at island scale.
+  vec2 swellDirection = vec2(.88, .47);
+  float phase = dot(p, swellDirection) * 365. - uTime * 1.3 + 2.8 * swell.y;
+  float crossing = dot(p, vec2(-.49, .87)) * 620. - uTime * 1.68 + 1.9 * swell.x;
+  float footprint = max(length(gradX), length(gradY));
+  float primary = sin(phase) * (1. - smoothstep(1., 3., footprint * 365.));
+  float secondary = sin(crossing) * (1. - smoothstep(1., 3., footprint * 620.));
+  float slope = .58 * primary + .27 * secondary;
+  vec2 wind = p * vec2(1.6, 5.9) + swell * .019 + swellDirection * slope * .006;
   vec2 wave = field(wind + vec2(.002, .008) * uTime, vec2(1.6, 5.9)) - .5;
   vec2 chop = field(vec2(p.x * 5.3 - p.y * 2.1, p.y * 18.) +
     wave * .014 - vec2(.004, .012) * uTime, vec2(5.7, 18.)) - .5;
-  float facets = dot(wave, vec2(.54,.46)) + .52 * chop.x + .20 * (fine - .5);
+  float facets = dot(wave, vec2(.54,.46)) + .52 * chop.x + .20 * (fine - .5) + .18 * slope;
   vec2 rotated = vec2(dot(p, vec2(uView.x, -uView.y)), dot(p, uView.yx));
   float across = dot(uSun.xz, vec2(uView.x, -uView.y));
   float offset = rotated.x - across * .44 + .22 * rotated.y + .045 * swell.x;
@@ -136,6 +144,9 @@ vec3 ocean(vec3 base, float dusk, vec2 p, float fine) {
   float light = .94 + .085 * swell.x + .16 * facets + .04 * chop.y;
   vec3 blue = mix(base, base * vec3(.94, .66, .78) + vec3(.066,.015,.045), dusk);
   vec3 water = blue * light + vec3(.12, .33, .37) * max(0., facets) * .32;
+  float shallow = smoothstep(.28, .62, base.g);
+  float crest = smoothstep(.50, .78, slope) * (.36 + .64 * smoothstep(-.25, .30, chop.x));
+  water = mix(water, vec3(.69, .89, .87), shallow * crest * .36);
   water += vec3(.63,.89,1.) * sparkle * (.11 + .24 * (1. - dusk) * reflection);
   water += dusk * vec3(1.,.55,.25) *
     (.24 * reflection + .22 * path + (.46 * reflection + .88 * path) * sparkle + reflection * facets * .57);

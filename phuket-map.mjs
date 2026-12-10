@@ -12,6 +12,15 @@ const locations = [
   ['Bang Jo', 98.345, 7.985],
 ];
 
+// Longitude, latitude and the catalogue area used when opening the pin.
+const landmarks = [
+  ['Central Phuket', 98.36776, 7.89194, 'Phuket Town'],
+  ['Phuket International Airport', 98.3091667, 8.1125, 'Mai Khao'],
+  ['Bangla Road', 98.296771, 7.893597, 'Patong'],
+  ['Wat Chalong', 98.3371, 7.8463, 'Chalong'],
+  ['Chalong Bay', 98.36659, 7.82139, 'Chalong'],
+];
+
 const initialYaw = -.16;
 const initialPitch = .91;
 const sceneLength = 30;
@@ -35,15 +44,16 @@ function sunAt(phase) {
   return [Math.cos(azimuth) * horizon, height, -.42 * horizon];
 }
 
-function makePin(pins, name, lon, lat) {
+function makePin(pins, name, lon, lat, area = name) {
   const link = document.createElement('a');
   const url = new URL('/', location.origin);
-  url.searchParams.set('area', name);
+  url.searchParams.set('area', area);
   url.hash = 'explore';
   link.className = 'island-pin';
   link.href = url;
-  link.dataset.area = name;
-  link.setAttribute('aria-label', 'View properties in ' + name);
+  link.dataset.area = area;
+  if (area !== name) link.classList.add('landmark-pin');
+  link.setAttribute('aria-label', area === name ? 'View properties in ' + area : name + ' — view properties in ' + area);
   const label = document.createElement('span');
   label.textContent = name;
   link.append(label);
@@ -106,7 +116,24 @@ export async function mountPhuketMap(stage) {
   }
   areaForm.hidden = false;
   const terrain = await loadTerrain();
-  const markers = locations.map(([name, lon, lat]) => makePin(pins, name, lon, lat));
+  const landmarkPins = landmarks.map(point => makePin(pins, ...point));
+  const markers = [...landmarkPins, ...locations.map(point => makePin(pins, ...point))];
+  const landmarkChoice = document.querySelector('#island-landmark');
+  for (const [name] of landmarks) landmarkChoice.add(new Option(name, name));
+  landmarkChoice.hidden = false;
+  landmarkChoice.addEventListener('change', () => {
+    const pin = landmarkPins[landmarkChoice.selectedIndex - 1];
+    if (!pin) return;
+    zoom = 6;
+    centerX = (pin.u - .5) * mapWidth;
+    centerZ = pin.v - .5;
+    markers.splice(markers.indexOf(pin), 1);
+    markers.unshift(pin);
+    pins.hidden = false;
+    labels.setAttribute('aria-pressed', 'true');
+    resize();
+    landmarkChoice.selectedIndex = 0;
+  });
   let yaw = initialYaw;
   let pitch = initialPitch;
   let zoom = 1;
@@ -219,8 +246,7 @@ export async function mountPhuketMap(stage) {
     updateCamera();
   }
 
-  const isPlaying = () => is3D && visible && !document.hidden && !reducedMotion.matches &&
-    lightChoice.value === 'auto';
+  const isPlaying = () => is3D && visible && !document.hidden && !reducedMotion.matches;
   function render(now) {
     if (!viewport) return;
     const playing = isPlaying();
@@ -229,7 +255,7 @@ export async function mountPhuketMap(stage) {
     const auto = reducedMotion.matches ? lighting.daylight :
       .13 + .74 * (.5 - .5 * Math.cos(wave * 2 * Math.PI));
     const phase = lighting[lightChoice.value] ?? auto;
-    draw(view(), sunAt(phase), playing ? elapsed : 0);
+    draw(view(), sunAt(phase), elapsed);
     lastFrame = playing ? now : 0;
   }
   function animate(now) {

@@ -445,6 +445,9 @@
   white-space: nowrap;
   box-shadow: 0 2px 9px #081e24aa;
 }
+.landmark-pin::after { background: #60e1df; }
+.landmark-pin span { border-color: #8ce8e4; max-width: min(140px, 32vw); white-space: normal; text-align: center; }
+#island-landmark { width: auto; max-width: 100%; }
 .island-pin:hover span, .island-pin:focus-visible span { background: #f3d9a8; color: #14332d; }
 
 .island-north, .island-zoom-level, .island-controls {
