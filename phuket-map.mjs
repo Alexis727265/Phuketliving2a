@@ -55,18 +55,23 @@ function makePin(pins, name, lon, lat, area = name) {
   if (area !== name) link.classList.add('landmark-pin');
   link.setAttribute('aria-label', area === name ? 'View properties in ' + area : name + ' — view properties in ' + area);
   const label = document.createElement('span');
-  label.textContent = name;
+  label.textContent = name === 'Phuket International Airport' ? 'HKT Airport' : name;
+  link.title = name;
   link.append(label);
   pins.append(link);
 
   const u = (lon - bounds.west) / (bounds.east - bounds.west);
   const v = (bounds.north - lat) / (bounds.north - bounds.south);
-  return {link, u, v};
+  return {link, u, v, landmark: area !== name};
 }
 
 function placePins(pins, view, zoom) {
   const occupied = [];
   for (const pin of pins) {
+    if (pin.landmark && zoom < 3) {
+      pin.link.hidden = true;
+      continue;
+    }
     const [x, y] = project(view, pin.u, pin.v, pin.height);
     const offset = x - view.width / 2;
     // Set the names out over the sea in the overview. At higher zoom,
@@ -117,7 +122,7 @@ export async function mountPhuketMap(stage) {
   areaForm.hidden = false;
   const terrain = await loadTerrain();
   const landmarkPins = landmarks.map(point => makePin(pins, ...point));
-  const markers = [...landmarkPins, ...locations.map(point => makePin(pins, ...point))];
+  const markers = [...locations.map(point => makePin(pins, ...point)), ...landmarkPins];
   const landmarkChoice = document.querySelector('#island-landmark');
   for (const [name] of landmarks) landmarkChoice.add(new Option(name, name));
   landmarkChoice.hidden = false;
