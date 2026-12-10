@@ -2,6 +2,7 @@ import {cloudRoute} from './cloudflare/api.mjs';
 import {property, search} from './cloudflare/store.mjs';
 import {priceOnRequest,displayPrice,displayPeriod} from './pricing.mjs';
 import {config} from './config.mjs';
+import {heroPhotoCredit} from './discovery.mjs';
 import {listingVideoUrl, validVideoPath, videoBucket} from './video.mjs';
 import {homepageDescription, homepageTitle, rentalGuides, renderRentalGuide} from './rental-guides.mjs';
 const escapeHTML=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -133,6 +134,8 @@ if(!['/','/index.html','/admin','/studio','/studio/'].includes(u.pathname))retur
 let rendered = meta(html, {title: homepageTitle, description: homepageDescription, url: u.origin + '/', photo: new URL(config.heroImage, u.origin).href});
 if (['/admin','/studio','/studio/'].includes(route)) {
   rendered = rendered.replace('</head>', '<meta name="robots" content="noindex,nofollow"></head>');
+} else {
+  rendered = rendered.replace('<div id="hero-photo-credit"></div>', `<div id="hero-photo-credit">${heroPhotoCredit(config.heroImage)}</div>`);
 }
 return respond(rendered);
 }};}

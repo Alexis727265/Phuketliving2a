@@ -221,6 +221,11 @@ test('rental guides publish scoped listings and canonical URLs without client re
   assert.doesNotMatch(homepage, /Browse Phuket rentals by area or budget|href="\/rentals\/kata"/);
   assert.match(homepage, /Browse all Phuket areas/);
   assert.match(homepage, /class="section collection-section"/);
+  assert.equal(homepage.match(/Maksim Romashkin on Pexels/g)?.length, 1);
+  assert.match(homepage, /<div id="hero-photo-credit"><p class="footer-photo-credit"><a href="\/phuket-coast-maksim-romashkin\.webp">Homepage hero photo<\/a>[^<]*Maksim Romashkin on Pexels\.<\/p><\/div><\/footer>/);
+  const listing = await get('/property/' + example);
+  assert.equal(listing.status, 200);
+  assert.doesNotMatch(await listing.text(), /Maksim Romashkin on Pexels/);
   assert.match(await (await get('/sitemap.xml')).text(), /<loc>https:\/\/phuketliving\.cc\.cd\/rentals\/kata<\/loc>/);
 
   const previousOrigin = 'https://phuketliving.aleroy953.workers.dev';

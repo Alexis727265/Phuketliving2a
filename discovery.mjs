@@ -1,4 +1,7 @@
 import {imageUrl} from './cloudflare/client.mjs';
+
+export const heroPhotoCredit = image => `<p class="footer-photo-credit"><a href="${image}">Homepage hero photo</a> (aerial view of Phuket’s west coast) · Maksim Romashkin on Pexels.</p>`;
+
 export const discoveryPhoto=key=>imageUrl('branding/discovery-'+key+'-20261117.jpg');
 export const discoveryAreas=[
   {
