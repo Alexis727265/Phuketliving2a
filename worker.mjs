@@ -79,7 +79,7 @@ if(!['GET','HEAD'].includes(request.method))return new Response('Method not allo
     if (!policyRoutes.has(route)) body = body.replace('<script type="module" src="/privacy-choices.mjs"></script>', '');
   }
   return new Response(request.method === 'HEAD' ? null : body, {
-    status, headers: { ...headers, 'content-type': type, 'cache-control': 'no-cache', ...(env?.STAGING_READ_ONLY==='1'?{'x-robots-tag':'noindex, nofollow'}:{}), ...extra },
+    status, headers: { ...headers, 'content-type': type, 'cache-control': type === mime.html ? 'no-cache, no-transform' : 'no-cache', ...(env?.STAGING_READ_ONLY==='1'?{'x-robots-tag':'noindex, nofollow'}:{}), ...extra },
   });
 };
 if (db && ['/phuket-living-hero.webp','/phuket-living-share.jpg'].includes(route)) {

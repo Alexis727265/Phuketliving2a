@@ -117,6 +117,6 @@ export function renderRentalGuide(guide, listings, image, escape) {
   </section>
   <section class="section">${guideDirectory(guide.path)}</section>
 </main>
-<footer><div class="footer-bottom"><a href="/">Phuket Living</a><div class="footer-legal"><a href="/privacy">Privacy Policy</a><a href="/terms">Terms &amp; Conditions</a><a href="/cookies">Cookie Policy &amp; choices</a></div></div></footer>
+<footer><div class="footer-bottom"><a href="/">Phuket Living</a><div class="footer-legal"><a href="/privacy">Privacy Policy</a><a href="/terms">Terms &amp; Conditions</a><a href="/cookies">Cookie Policy</a><a href="/cookies#analytics-settings">Cookie settings</a></div></div></footer>
 </body></html>`;
 }

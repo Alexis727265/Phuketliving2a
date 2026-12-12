@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';
+import {runInNewContext} from 'node:vm';
 import {adminRoute, cloudRoute} from '../cloudflare/api.mjs';
 import {makeWorker} from '../worker.mjs';
 import {createApi} from '../cloudflare/client.mjs';
@@ -328,4 +329,82 @@ test('room labels, land cards and corrupted local favorites', async () => {
     if (original) Object.defineProperty(globalThis,'localStorage',original);
     else delete globalThis.localStorage;
   }
+});
+
+const privacyChoices = readFileSync(new URL('../privacy-choices.mjs', import.meta.url), 'utf8');
+
+function runAnalytics(location, storage, choices = null) {
+  const appended = [];
+  const events = new Map();
+  let reloads = 0;
+  runInNewContext(privacyChoices, {
+    document: {
+      querySelector: () => choices,
+      createElement: () => ({dataset: {}}),
+      head: {append: element => appended.push(element)},
+    },
+    localStorage: storage,
+    location: {hostname: 'phuketliving.cc.cd', pathname: '/', search: '', reload: () => reloads++, ...location},
+    window: {addEventListener: (name, listener) => events.set(name, listener)},
+  });
+  return {appended, events, reloads: () => reloads};
+}
+
+test('optional analytics requires a recent opt-in and is limited to clean public URLs', () => {
+  const key = 'phuket-living-analytics-v2';
+  const now = Date.now();
+  const allow = {value: 'allow', savedAt: now - 1000};
+  const expired = {...allow, savedAt: now - 181 * 86400000};
+  for (const value of [null, 'allowed', expired, {...allow, value: 'deny'}, {...allow, savedAt: String(now)}]) {
+    const storage = {getItem: name => name === key ? JSON.stringify(value) : 'allowed'};
+    assert.equal(runAnalytics({}, storage).appended.length, 0);
+  }
+  assert.equal(runAnalytics({}, {getItem: () => { throw Error('Blocked'); }}).appended.length, 0);
+
+  let preference = allow;
+  const storage = {getItem: () => JSON.stringify(preference)};
+  for (const location of [
+    {pathname: '/cookies'}, {pathname: '/studio'}, {pathname: '/property/missing'},
+    {search: '?area=Rawai'}, {hostname: 'preview.invalid'},
+  ]) {
+    assert.equal(runAnalytics(location, storage).appended.length, 0);
+  }
+
+  const page = runAnalytics({pathname: '/property/' + randomUUID()}, storage);
+  assert.equal(page.appended.length, 1);
+  assert.equal(page.appended[0].src, 'https://static.cloudflareinsights.com/beacon.min.js');
+  assert.equal(JSON.parse(page.appended[0].dataset.cfBeacon).spa, false);
+  preference = {value: 'deny', savedAt: now};
+  page.events.get('storage')({key});
+  assert.equal(page.reloads(), 1);
+});
+
+test('cookie settings save and show both choices without measuring the settings page', () => {
+  let stored;
+  const storage = {
+    getItem: () => stored,
+    setItem: (_key, value) => { stored = value; },
+  };
+  const english = {};
+  const thai = {};
+  const buttons = ['deny', 'allow'].map(value => ({
+    dataset: {analytics: value},
+    setAttribute(name, state) { this[name] = state; },
+    addEventListener(_event, handler) { this.click = handler; },
+  }));
+  const choices = {
+    querySelector: selector => selector.includes('"en"') ? english : thai,
+    querySelectorAll: () => buttons,
+  };
+  const page = runAnalytics({pathname: '/cookies'}, storage, choices);
+  assert.equal(buttons[0]['aria-pressed'], 'true');
+  buttons[1].click();
+  assert.equal(buttons[1]['aria-pressed'], 'true');
+  assert.equal(JSON.parse(stored).value, 'allow');
+  assert.match(english.textContent, /is on/);
+  assert.equal(page.appended.length, 0);
+  buttons[0].click();
+  assert.equal(buttons[0]['aria-pressed'], 'true');
+  assert.equal(JSON.parse(stored).value, 'deny');
+  assert.match(english.textContent, /is off/);
 });

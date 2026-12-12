@@ -3,45 +3,61 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="How Phuket Living uses browser storage and how to manage optional analytics.">
-  <title>Cookie Policy &amp; choices | Phuket Living</title>
+  <meta name="description" content="See what Phuket Living stores on your device and manage optional analytics.">
+  <title>Cookie Policy &amp; settings | Phuket Living</title>
   <link rel="icon" href="/brand-mark.png" type="image/png">
   <link rel="stylesheet" href="/styles.css">
-  <link rel="canonical" href="https://phuketliving.aleroy953.workers.dev/cookies">
+  <link rel="canonical" href="https://phuketliving.cc.cd/cookies">
   <script type="module" src="/privacy-choices.mjs"></script>
 </head>
 <body>
   <main class="privacy-page" id="main">
-    <header>
-      <a href="/">Back to Phuket Living</a>
-      <h1>Cookie Policy &amp; choices</h1>
-      <p>Last updated <time datetime="2026-12-04">4 December 2026</time></p>
+    <header id="english">
+      <a href="/">Back to Phuket Living</a> · <a href="#thai" lang="th">ภาษาไทย</a>
+      <h1>Cookie Policy &amp; settings</h1>
+      <p>Last updated <time datetime="2026-12-12">12 December 2026</time></p>
     </header>
 
-    <p>Phuket Living uses the following technologies to run the site. Optional analytics starts off for each browser.</p>
-    <section>
-      <h2>Browser storage and cookies</h2>
-      <ul>
-        <li><strong>Saved properties.</strong> When you save a property, your browser stores its reference on this device under <code>phuket-living-saved</code>. References stay until you remove them or clear the site’s data. We use them when you ask to view your saved listings.</li>
-        <li><strong>Analytics preference.</strong> Your browser remembers an affirmative choice under <code>phuket-living-analytics-v1</code> until you turn analytics off or clear site data. Without that stored choice, analytics stays off.</li>
-        <li><strong>Restricted staff tools.</strong> Cloudflare Access uses session cookies to keep authorized staff signed in. The staff video uploader uses session storage, with keys beginning <code>pl2-upload:</code>, to resume an upload in the current browser session.</li>
-      </ul>
-    </section>
-    <section id="analytics-settings">
-      <h2>Analytics choices</h2>
-      <p>If you turn analytics on, Cloudflare Web Analytics receives page and performance information. Cloudflare says its analytics beacon measures usage without tracking cookies or fingerprinting. Your choice applies to this browser. You can change it here at any time. Turning analytics off applies to future page loads.</p>
-      <form id="analytics-choices">
+    <p>Phuket Living uses cookies or browser storage for the functions below. Optional analytics is off until you choose to allow it. Your choice does not affect property search, saved properties or inquiries.</p>
+
+    <h2>Storage and its purpose</h2>
+    <ul>
+      <li><strong>Saved properties.</strong> The first-party local storage key <code>phuket-living-saved</code> stores listing references you choose to save. They remain until you remove them or clear site data. References are sent to the website when you view your saved listings.</li>
+      <li><strong>Analytics choice.</strong> The first-party local storage key <code>phuket-living-analytics-v2</code> stores your choice and when you made it. It applies for 180 days in this browser, unless you change it or clear site data. After 180 days, analytics stays off until you allow it again. Other browsers and devices have their own settings.</li>
+      <li><strong>Staff access and uploads.</strong> Cloudflare Access uses session cookies, including <code>CF_Authorization</code>, in restricted staff areas. These are needed for sign-in and expire under the configured session policy. Session storage keys beginning <code>pl2-upload:</code> support resumable staff uploads and are removed after a successful upload or when the browser tab’s session ends.</li>
+      <li><strong>Site delivery and security.</strong> Cloudflare handles connection and request data to deliver the site and protect it from abuse. If Cloudflare presents a security challenge, it can use a clearance cookie to remember the result for the configured challenge period. This processing is distinct from optional analytics.</li>
+    </ul>
+
+    <section id="analytics-settings" aria-labelledby="analytics-title">
+      <h2 id="analytics-title">Optional analytics <span lang="th">· การวิเคราะห์แบบเลือกได้</span></h2>
+      <p>Cloudflare Web Analytics measures visits and page performance on selected public pages. It uses a measurement script and network requests. Cloudflare states that the beacon uses neither tracking cookies nor fingerprinting and that it does not retain the source IP in the analytics dataset. Change your choice here at any time. Turning analytics off applies going forward. It does not undo data already sent.</p>
+      <p lang="th">Cloudflare Web Analytics ใช้สคริปต์และส่งข้อมูลผ่านเครือข่ายเพื่อวัดการเข้าชมและประสิทธิภาพของหน้าสาธารณะบางหน้า Cloudflare ระบุว่าสคริปต์ไม่ใช้คุกกี้ติดตามหรือการระบุลักษณะเฉพาะของอุปกรณ์ และไม่เก็บ IP ต้นทางไว้ในชุดข้อมูลวิเคราะห์ คุณเปลี่ยนการตั้งค่าได้ทุกเมื่อ การปิดมีผลกับการเก็บข้อมูลในอนาคต ข้อมูลที่ส่งไปแล้วไม่ได้ถูกลบโดยการปิดนี้</p>
+      <div id="analytics-choices">
         <div class="analytics-options">
-          <button type="submit" class="btn outline" name="analytics" value="allow">Allow analytics</button>
-          <button type="submit" class="btn outline" name="analytics" value="deny">Turn analytics off</button>
+          <button type="button" class="btn outline" data-analytics="deny" disabled>Keep analytics off <span lang="th">· ปิดการวิเคราะห์</span></button>
+          <button type="button" class="btn outline" data-analytics="allow" disabled>Allow analytics <span lang="th">· อนุญาตการวิเคราะห์</span></button>
         </div>
-        <p role="status"></p>
-      </form>
-      <noscript><p>Analytics requires JavaScript. Clear this site’s browser data to remove a previously saved choice.</p></noscript>
+        <p role="status"><span data-status="en">Optional analytics is off unless you allow it.</span> <span data-status="th" lang="th">ปิดการวิเคราะห์ไว้จนกว่าคุณจะอนุญาต</span></p>
+      </div>
+      <noscript><p>JavaScript is required to change your choice here. Clear this site’s browser data to remove an existing choice. <span lang="th">เปิด JavaScript เพื่อเปลี่ยนการตั้งค่าที่นี่ หรือล้างข้อมูลเว็บไซต์ในเบราว์เซอร์เพื่อลบการตั้งค่าที่บันทึกไว้</span></p></noscript>
     </section>
-    <section>
-      <h2>Links to other services</h2>
-      <p>WhatsApp and other external sites may use their own technologies after you open their links. See our <a href="/privacy">Privacy Policy</a> for details about data handling.</p>
+
+    <h2>Other websites and your browser</h2>
+    <p>External sites such as WhatsApp can use their own storage when you open them. You can clear this site’s data in your browser. That clears saved properties and analytics choices on this device. It may also sign staff out or interrupt an upload. See the <a href="/privacy">Privacy Policy</a> for data rights and how to reach us.</p>
+
+    <section class="policy-translation" id="thai" lang="th" aria-labelledby="cookies-th">
+      <a href="#english" lang="en">English</a>
+      <h2 id="cookies-th">นโยบายคุกกี้และการตั้งค่า</h2>
+      <p>ปรับปรุงล่าสุด <time datetime="2026-12-12">12 ธันวาคม 2569</time></p>
+      <p>Phuket Living ใช้คุกกี้หรือพื้นที่เก็บข้อมูลของเบราว์เซอร์สำหรับการทำงานดังต่อไปนี้ การวิเคราะห์แบบเลือกได้จะปิดไว้จนกว่าคุณจะอนุญาต ตัวเลือกนี้ไม่กระทบการค้นหา การบันทึกทรัพย์ หรือการสอบถาม</p>
+      <ul>
+        <li><strong>ทรัพย์ที่บันทึก.</strong> เว็บไซต์เก็บรหัสประกาศที่คุณเลือกไว้ใน local storage ชื่อ <code>phuket-living-saved</code> จนกว่าคุณจะนำออกหรือล้างข้อมูลเว็บไซต์ เว็บไซต์จะได้รับรหัสเมื่อคุณขอดูรายการที่บันทึกไว้</li>
+        <li><strong>ตัวเลือกการวิเคราะห์.</strong> เว็บไซต์บันทึกตัวเลือกและเวลาที่เลือกใน local storage ชื่อ <code>phuket-living-analytics-v2</code> เป็นเวลา 180 วันในเบราว์เซอร์นี้ เว้นแต่คุณเปลี่ยนตัวเลือกหรือล้างข้อมูล หลังครบ 180 วัน การวิเคราะห์จะปิดไว้จนกว่าคุณจะอนุญาตอีกครั้ง เบราว์เซอร์และอุปกรณ์อื่นมีการตั้งค่าแยกกัน</li>
+        <li><strong>การเข้าสู่ระบบและอัปโหลดของเจ้าหน้าที่.</strong> Cloudflare Access ใช้คุกกี้สำหรับการเข้าสู่ระบบในพื้นที่จำกัด เช่น <code>CF_Authorization</code> ซึ่งหมดอายุตามการตั้งค่าเซสชัน คีย์ใน session storage ที่ขึ้นต้นด้วย <code>pl2-upload:</code> ช่วยให้เจ้าหน้าที่อัปโหลดต่อได้และจะถูกลบเมื่ออัปโหลดสำเร็จหรือเมื่อเซสชันของแท็บสิ้นสุด</li>
+        <li><strong>การให้บริการและความปลอดภัย.</strong> Cloudflare จัดการข้อมูลการเชื่อมต่อและคำขอเพื่อให้บริการและป้องกันการใช้ในทางที่ผิด หาก Cloudflare แสดงการตรวจสอบความปลอดภัย อาจใช้คุกกี้เพื่อจดจำผลตามเวลาที่ตั้งไว้ การประมวลผลนี้แยกจากการวิเคราะห์แบบเลือกได้</li>
+      </ul>
+      <p><a href="#analytics-settings">เปลี่ยนการตั้งค่าการวิเคราะห์</a></p>
+      <p>เว็บไซต์ภายนอก เช่น WhatsApp อาจใช้พื้นที่เก็บข้อมูลของตนเองเมื่อคุณเปิดลิงก์ การล้างข้อมูลเว็บไซต์ในเบราว์เซอร์จะลบทรัพย์ที่บันทึกและตัวเลือกการวิเคราะห์บนอุปกรณ์นี้ และอาจทำให้เจ้าหน้าที่ออกจากระบบหรือขัดจังหวะการอัปโหลด ดูสิทธิและช่องทางติดต่อใน <a href="/privacy#thai">ประกาศความเป็นส่วนตัว</a></p>
     </section>
 
     <nav aria-label="Related website policies"><a href="/privacy">Privacy Policy</a> <a href="/terms">Terms &amp; Conditions</a> <a href="/refunds">Refund Policy</a></nav>
