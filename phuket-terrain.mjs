@@ -54,7 +54,31 @@ export async function loadTerrain(images) {
     return a + (b - a) * (y-y0);
   }
 
-  return {pixels, heightAt, surface: detailed ?? reliefMap(pixels, heightAt)};
+  // Use the same triangle and vertex heights as the visible surface.
+  // A raw raster sample can otherwise float above a ridge when zoomed in.
+  function meshHeight(u, v, window) {
+    const [left, top, width, height] = window;
+    const gx = (u - left) * columns / width, gy = (v - top) * rows / height;
+    if (gx < 0 || gx >= columns || gy < 0 || gy >= rows) return heightAt(u, v);
+    const ix = Math.floor(gx), iy = Math.floor(gy);
+    const x = gx - ix, y = gy - iy;
+    function vertex(a, b) {
+      const s = left + (ix + a) * width / columns;
+      const t = top + (iy + b) * height / rows;
+      const edge = Math.min(1, Math.max(0, Math.min(s, t, 1-s, 1-t) / .067));
+      return heightAt(s, t) * edge * edge * (3 - 2 * edge);
+    }
+    const east = vertex(1, 0), south = vertex(0, 1);
+    return x + y <= 1
+      ? (1-x-y) * vertex(0, 0) + x * east + y * south
+      : (x+y-1) * vertex(1, 1) + (1-y) * east + (1-x) * south;
+  }
+  function pinHeights(view) {
+    const window = terrainWindow(view, pixels);
+    return (u, v) => meshHeight(u, v, window);
+  }
+
+  return {pixels, heightAt, pinHeights, surface: detailed ?? reliefMap(pixels, heightAt)};
 }
 
 const edgeFade = `
@@ -221,9 +245,27 @@ function compile(gl, type, source) {
   return shader;
 }
 
+const columns = 256;
+const rows = 344;
+
+function terrainWindow(view, pixels) {
+  // At close range spend the same triangle budget on the visible terrain.
+  // Snap the smaller grid to elevation texels to avoid shimmer while panning.
+  const halfW = view.width / (2 * view.scale);
+  const halfH = view.height / (2 * view.scale * view.sinPitch) + .08 * view.cosPitch / view.sinPitch;
+  const extentX = (Math.abs(view.cosYaw) * halfW + Math.abs(view.sinYaw) * halfH) / mapWidth;
+  const extentZ = Math.abs(view.sinYaw) * halfW + Math.abs(view.cosYaw) * halfH;
+  const focusX = .5 + view.centerX / mapWidth;
+  const focusZ = .5 + view.centerZ;
+  const cropX = extentX < .245;
+  const cropZ = extentZ < .245;
+  return [
+    cropX ? Math.round((focusX - .25) * pixels.width) / pixels.width : 0,
+    cropZ ? Math.round((focusZ - .25) * pixels.height) / pixels.height : 0,
+    cropX ? .5 : 1, cropZ ? .5 : 1];
+}
+
 function terrainMesh() {
-  const columns = 256;
-  const rows = 344;
   const vertices = new Float32Array((columns + 3) * (rows + 3) * 2);
   const triangles = new Uint32Array((columns + 2) * (rows + 2) * 6);
   const coordinate = (i, count) => i === 0 ? -3 :
@@ -327,20 +369,7 @@ export function makeTerrainRenderer(canvas, {pixels, surface}) {
     gl.uniform4f(uniforms.uView, view.cosYaw, view.sinYaw, view.cosPitch, view.sinPitch);
     gl.uniform2f(uniforms.uScale, 2 * view.scale / view.width, 2 * view.scale / view.height);
     gl.uniform2f(uniforms.uCenter, view.centerX, view.centerZ);
-    // At close range spend the same triangle budget on the visible terrain.
-    // Snap the smaller grid to elevation texels to avoid shimmer while panning.
-    const halfW = view.width / (2 * view.scale);
-    const halfH = view.height / (2 * view.scale * view.sinPitch) + .08 * view.cosPitch / view.sinPitch;
-    const extentX = (Math.abs(view.cosYaw) * halfW + Math.abs(view.sinYaw) * halfH) / mapWidth;
-    const extentZ = Math.abs(view.sinYaw) * halfW + Math.abs(view.cosYaw) * halfH;
-    const focusX = .5 + view.centerX / mapWidth;
-    const focusZ = .5 + view.centerZ;
-    const cropX = extentX < .245;
-    const cropZ = extentZ < .245;
-    gl.uniform4f(uniforms.uWindow,
-      cropX ? Math.round((focusX - .25) * pixels.width) / pixels.width : 0,
-      cropZ ? Math.round((focusZ - .25) * pixels.height) / pixels.height : 0,
-      cropX ? .5 : 1, cropZ ? .5 : 1);
+    gl.uniform4f(uniforms.uWindow, ...terrainWindow(view, pixels));
     gl.uniform2f(uniforms.uPixel, 1 / canvas.width, 1 / canvas.height);
     gl.uniform3fv(uniforms.uSun, sun);
     gl.uniform1f(uniforms.uTime, time);

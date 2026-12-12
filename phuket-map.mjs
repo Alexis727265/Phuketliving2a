@@ -12,20 +12,25 @@ const locations = [
   ['Bang Jo', 98.345, 7.985],
 ];
 
-// Longitude, latitude and the catalogue area used when opening the pin.
+// WGS84 longitude, latitude, then the nearby market to search.
+// Named points use their feature locations. For larger places use the Festival
+// building, the airport reference point (CAAT VTSP AD 2.2), and the road
+// markers. Ao Chalong (GeoNames 1153764) and its pier are distinct targets.
 const landmarks = [
   ['Central Phuket', 98.36776, 7.89194, 'Phuket Town'],
   ['Phuket International Airport', 98.3091667, 8.1125, 'Mai Khao'],
   ['Bangla Road', 98.296771, 7.893597, 'Patong'],
-  ['Wat Chalong', 98.3371, 7.8463, 'Chalong'],
+  ['Wat Chalong', 98.33710, 7.84625, 'Chalong'],
   ['Chalong Bay', 98.36659, 7.82139, 'Chalong'],
   ['Bang Pae Waterfall', 98.39041, 8.03823, 'Pa Klok'],
-  ['Big Buddha', 98.31285, 7.82760, 'Chalong'],
+  ['Big Buddha', 98.31281, 7.82773, 'Chalong'],
   ['Boat Avenue', 98.30541, 7.99333, 'Cherngtalay'],
-  ['Heroines Monument', 98.3639, 7.9810, 'Thalang'],
-  ['Karon Viewpoint', 98.30215, 7.79732, 'Karon'],
-  ['Promthep Cape', 98.3056, 7.762, 'Rawai'],
-  ['Sarasin Bridge', 98.29803, 8.20152, 'Mai Khao'],
+  ['Heroines Monument', 98.36392, 7.98099, 'Thalang'],
+  ['Karon Viewpoint', 98.302149, 7.797321, 'Karon'],
+  ['Promthep Cape', 98.30540, 7.76190, 'Rawai'], // upper viewing area
+  ['Sarasin Bridge', 98.29803, 8.20194, 'Mai Khao'],
+  ['Chalong Pier', 98.344563, 7.820840, 'Chalong'], // shore entrance
+  ['Old Town · Thalang Rd', 98.389244, 7.884764, 'Phuket Town'],
 ];
 
 const initialYaw = -.16;
@@ -73,7 +78,7 @@ function makePin(pins, name, lon, lat, area = name) {
   return {link, name, u, v, landmark: area !== name};
 }
 
-function placePins(pins, view, zoom, active) {
+function placePins(pins, view, zoom, active, heightAt) {
   const occupied = [];
   const ordered = active ? [active, ...pins.filter(pin => pin !== active)] : pins;
   const shifts = zoom < 2 ? [0, -18, 18, -32, 32] : [0, -14, 14];
@@ -83,7 +88,7 @@ function placePins(pins, view, zoom, active) {
       link.hidden = true;
       continue;
     }
-    const [x, y] = project(view, pin.u, pin.v, pin.height);
+    const [x, y] = project(view, pin.u, pin.v, heightAt(pin.u, pin.v));
     if (x < 5 || x > view.width - 5 || y < 5 || y > view.height - 5) {
       link.hidden = true;
       continue;
@@ -174,7 +179,7 @@ export async function mountPhuketMap(stage, images) {
     active?.link.setAttribute('data-focus', '');
   }
   function visit(pin) {
-    if (!pin) return;
+    if (!pin || !viewport) return;
     stopFlight();
     highlight(pin);
     areaChoice.value = pin.link.dataset.area;
@@ -186,11 +191,20 @@ export async function mountPhuketMap(stage, images) {
     const from = {x:centerX, z:centerZ, zoom};
     const start = performance.now();
     const target = pin.landmark ? 6 : 4;
+    // Tilt displaces elevated landmarks towards the top of the screen.
+    // Project the actual mesh point and undo its screen offset on the ground.
+    const destination = view(target);
+    destination.centerX = (pin.u - .5) * mapWidth;
+    destination.centerZ = pin.v - .5;
+    const elevation = heightsFor(destination)(pin.u, pin.v);
+    const offset = groundOffset(destination, ...project(destination, pin.u, pin.v, elevation));
+    destination.centerX += offset.x;
+    destination.centerZ += offset.z;
     function move(now) {
       const t = reducedMotion.matches ? 1 : Math.min(1, Math.max(0, (now - start) / 460));
       const ease = t * t * (3 - 2 * t);
-      centerX = from.x + ((pin.u - .5) * mapWidth - from.x) * ease;
-      centerZ = from.z + (pin.v - .5 - from.z) * ease;
+      centerX = from.x + (destination.centerX - from.x) * ease;
+      centerZ = from.z + (destination.centerZ - from.z) * ease;
       zoom = from.zoom + (target - from.zoom) * ease;
       updateCamera();
       flight = t < 1 ? requestAnimationFrame(move) : 0;
@@ -231,14 +245,12 @@ export async function mountPhuketMap(stage, images) {
     canvas.replaceWith(replacement);
     canvas = replacement;
     draw = makeFlatRenderer(canvas, terrain);
-    for (const pin of markers) pin.height = 0;
     light.hidden = true;
     status.textContent = '';
   }
 
   try {
     draw = makeTerrainRenderer(canvas, terrain);
-    for (const pin of markers) pin.height = terrain.heightAt(pin.u, pin.v);
     light.hidden = false;
     canvas.dataset.interactive = '';
     status.textContent = '';
@@ -296,12 +308,16 @@ export async function mountPhuketMap(stage, images) {
     }
   });
   window.addEventListener('popstate', collapse);
-  const view = () => {
+  function heightsFor(camera) {
+    if (!is3D) return () => 0;
+    return terrain.pinHeights?.(camera) ?? terrain.heightAt;
+  }
+  const view = (level = zoom) => {
     const {width, height} = viewport;
     // Fit the rotated island on portrait phones, including east/west views.
     const across = .46 * Math.abs(Math.cos(yaw)) + .91 * Math.abs(Math.sin(yaw));
     const fit = Math.min(1.65, .94 / across);
-    const scale = Math.min(width * fit, height * .83 / Math.sin(pitch)) * zoom;
+    const scale = Math.min(width * fit, height * .83 / Math.sin(pitch)) * level;
     return {width, height, scale, centerX, centerZ, cosYaw:Math.cos(yaw), sinYaw:Math.sin(yaw),
       cosPitch:Math.cos(pitch), sinPitch:Math.sin(pitch)};
   };
@@ -310,7 +326,7 @@ export async function mountPhuketMap(stage, images) {
     if (!viewport?.width || !viewport.height) return;
     const camera = view();
     if (zoom === 1 && !flight && active) highlight(null);
-    if (!pins.hidden) placePins(markers, camera, zoom, active);
+    if (!pins.hidden) placePins(markers, camera, zoom, active, heightsFor(camera));
     const north = Math.atan2(camera.sinYaw, camera.cosYaw * camera.sinPitch);
     compass.firstElementChild.style.transform = 'rotate(' + north + 'rad)';
     const bar = scaleBar(camera.scale);

@@ -428,7 +428,7 @@
 .island-pin::after {
   width: 5px;
   height: 5px;
-  margin: calc(var(--rise, 0px) - 3px) -3px;
+  margin: calc(var(--rise, 0px) - 2.5px) -2.5px;
   transform: none;
   background: #ffd276;
   border-radius: 50%;
