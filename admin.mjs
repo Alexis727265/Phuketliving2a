@@ -3,21 +3,100 @@ import {$,$$,esc,cleanTitle,price,period,ref,toast,compressImage} from './ui.mjs
 import {imageUrl} from './cloudflare/client.mjs';
 import {areaGroups, areaOptionKey} from './areas.mjs';
 import {validateVideoFile} from './video.mjs';
-let ctx,all=[],messages=[],editorDirty=false,saving=false,photoBusy=false,videoChecking=false,editorState=null;
+let ctx,all=[],editorDirty=false,saving=false,photoBusy=false,videoChecking=false,editorState=null;
 export async function setupAdmin(context){ctx=context;const d=$('#admin-dialog');if(!d.open)d.showModal();if(ctx.api.isLoggedIn())await dashboard();else login();}
-function login(){const mount=$('#admin-mount');mount.innerHTML='<h2>Admin sign-in</h2><p>Sign in with your approved email address to manage properties.</p><a class="btn" href="/studio">Sign in again</a>'; }
-async function dashboard(message=''){const mount=$('#admin-mount');mount.innerHTML='<div class="admin-top"><div><p class="eyebrow brand-label"><img class="brand-emblem" src="/brand-mark.png" width="40" height="33" alt=""><span>YOUR ISLAND COLLECTION</span></p><h2>Property <em>studio.</em></h2></div><div class="admin-toolbar"><button class="btn small" id="admin-create">Add property <svg class="arrow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg></button><button class="btn outline small" id="admin-refresh">Refresh</button><button class="btn outline small" id="admin-logout">Sign out</button></div></div><p id="admin-notice" role="status" class="feedback"></p><div id="admin-body"><div class="skeleton"></div></div>';$('#admin-notice').textContent=message;$('#admin-create').onclick=()=>edit();$('#admin-refresh').onclick=()=>dashboard();$('#admin-logout').onclick=async()=>{try{await ctx.api.logout();}catch{toast('Signed out on this device. The server could not be reached.');}login();};
-try{[all,messages]=await Promise.all([ctx.api.all(),ctx.api.messages()]);const counts=[['Total properties',all.length],['Published',all.filter(p=>p.status==='published').length],['Draft / pending',all.filter(p=>p.status==='pending').length],['Rentals',all.filter(p=>p.offer==='rent').length],['For sale',all.filter(p=>p.offer==='sale').length]];$('#admin-body').innerHTML=`<div class="admin-stats">${counts.map(([label,count])=>`<div class="stat"><strong>${count}</strong><small>${label}</small></div>`).join('')}</div>${all.some(p=>Number(p.price)<100)?'<div class="admin-warning">Some existing prices are below ฿100. These values are unchanged. Please check them before sharing those listings.</div>':''}<div class="admin-filters"><label>Quick search<input id="admin-search" type="search" placeholder="Title, area, reference or property ID"></label><label>Status<select id="admin-status"><option value="">All statuses</option><option value="published">Published</option><option value="pending">Draft / pending</option><option value="rejected">Unpublished</option></select></label></div><div id="admin-list"></div><section class="admin-messages"><h3>Recent inquiries (${messages.length})</h3>${messages.length?messages.map(m=>`<article class="admin-message"><strong>${esc(m.name)}</strong><p>${esc(m.email)}</p><p>${esc(m.message)}</p><button class="btn outline small" type="button" data-delete-message="${esc(m.id)}">Delete inquiry</button></article>`).join(''):'<p>No messages yet.</p>'}</section>`;
+function login(){const mount=$('#admin-mount');mount.innerHTML='<h2>Admin sign-in</h2><p>Sign in with your approved email address to view website enquiries and manage properties.</p><a class="btn" href="/studio">Sign in again</a>'; }
+async function dashboard(message=''){const mount=$('#admin-mount');mount.innerHTML='<div class="admin-top"><div><p class="eyebrow brand-label"><img class="brand-emblem" src="/brand-mark.png" width="40" height="33" alt=""><span>YOUR ISLAND COLLECTION</span></p><h2>Property <em>studio.</em></h2></div><div class="admin-toolbar"><button class="btn small" id="admin-create">Add property <svg class="arrow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg></button><button class="btn outline small" id="admin-refresh">Refresh</button><button class="btn outline small" id="admin-logout">Sign out</button></div></div><p id="admin-notice" role="status" class="feedback"></p><section class="admin-messages" aria-labelledby="admin-inbox-title"><h3 id="admin-inbox-title">Website enquiries</h3><p>Messages sent through the website form appear here. WhatsApp messages are in WhatsApp.</p><div class="admin-toolbar"><button type="button" class="btn outline small" id="inbox-refresh">Refresh enquiries</button></div><p id="inbox-status" role="status"></p><div id="inbox-messages"></div><div id="inbox-pagination" class="admin-toolbar" role="group" aria-label="Enquiry pages" hidden><button type="button" class="btn outline small" id="inbox-previous">Newer enquiries</button><button type="button" class="btn outline small" id="inbox-next">Older enquiries</button></div></section><div id="admin-body"><div class="skeleton"></div></div>';$('#admin-notice').textContent=message;$('#admin-create').onclick=()=>edit();$('#admin-refresh').onclick=()=>dashboard();$('#admin-logout').onclick=async()=>{try{await ctx.api.logout();}catch{toast('Signed out on this device. The server could not be reached.');}login();};
+const inbox = setupInbox(mount);
+const body = $('#admin-body', mount);
+try{const properties=await ctx.api.all();if(!body.isConnected)return;all=properties;const counts=[['Total properties',all.length],['Published',all.filter(p=>p.status==='published').length],['Draft / pending',all.filter(p=>p.status==='pending').length],['Rentals',all.filter(p=>p.offer==='rent').length],['For sale',all.filter(p=>p.offer==='sale').length]];body.innerHTML=`<div class="admin-stats">${counts.map(([label,count])=>`<div class="stat"><strong>${count}</strong><small>${label}</small></div>`).join('')}</div>${all.some(p=>Number(p.price)<100)?'<div class="admin-warning">Some existing prices are below ฿100. These values are unchanged. Please check them before sharing those listings.</div>':''}<div class="admin-filters"><label>Quick search<input id="admin-search" type="search" placeholder="Title, area, reference or property ID"></label><label>Status<select id="admin-status"><option value="">All statuses</option><option value="published">Published</option><option value="pending">Draft / pending</option><option value="rejected">Unpublished</option></select></label></div><div id="admin-list"></div>`;
 function renderRows(){const q=$('#admin-search').value.toLowerCase().trim(),status=$('#admin-status').value;const rows=all.filter(p=>(!status||p.status===status)&&(!q||[p.title,p.location,p.id,p.description].join(' ').toLowerCase().includes(q)));$('#admin-list').innerHTML=rows.map(p=>`<article class="admin-item">${p.image_paths?.[0]?`<img src="${esc(imageUrl(p.image_paths[0],{admin:true}))}" alt="${esc(p.property_type)} in ${esc(p.location)}" loading="lazy">`:'<span>✳</span>'}<div><span class="status-tag ${p.status}">${p.status==='pending'?'Draft / pending':p.status==='rejected'?'Unpublished':p.status}${p.featured?' · Featured':''}</span><h3>${esc(cleanTitle(p.title))}</h3><p>${esc(p.location)} · ${price(p)} ${period(p)}</p><p>Updated ${new Date(p.updated_at||p.created_at).toLocaleDateString('en-GB')} · ID ${p.id.slice(0,8)}</p></div><div class="admin-row-actions"><button data-edit="${p.id}">Edit</button><button data-video="${p.id}">${p.video_path?'Edit video':'Add video'}</button><button data-preview="${p.id}">Preview</button><button data-status="${p.id}">${p.status==='published'?'Unpublish':'Publish'}</button><button data-delete="${p.id}" class="danger">Delete</button></div></article>`).join('')||'<div class="empty"><h3>No matching properties.</h3><p>Try another search or add your first listing.</p></div>';$$('[data-edit]').forEach(b=>b.onclick=()=>edit(all.find(p=>p.id===b.dataset.edit)));$$('[data-video]').forEach(b=>b.onclick=()=>edit(all.find(p=>p.id===b.dataset.video),'video'));$$('[data-preview]').forEach(b=>b.onclick=()=>preview(all.find(p=>p.id===b.dataset.preview)));$$('[data-status]').forEach(b=>b.onclick=async()=>{b.disabled=true;try{const p=all.find(p=>p.id===b.dataset.status);await ctx.api.setStatus(p.id,p.status==='published'?'rejected':'published');await dashboard('Listing status updated.');await ctx.onChange();}catch(error){toast(error.message);b.disabled=false;}});$$('[data-delete]').forEach(b=>b.onclick=()=>deleteListing(all.find(p=>p.id===b.dataset.delete)));}
-$$('[data-delete-message]').forEach(button=>button.onclick=async()=>{
-  if(!await confirmAction({title:'Delete this inquiry?',message:'This removes the inquiry from the property studio.',action:'Delete inquiry',danger:true}))return;
-  try{
-    await ctx.api.deleteMessage(button.dataset.deleteMessage);
-    await dashboard('Inquiry deleted.');
-  }catch(error){toast(error.message);}
-});
 $('#admin-search').oninput=renderRows;$('#admin-status').onchange=renderRows;renderRows();
-}catch(error){$('#admin-body').innerHTML='<div class="empty"><h3>Unable to load the studio.</h3><p></p></div>';$('#admin-body p').textContent=error.message;}}
+}catch(error){body.innerHTML='<div class="empty"><h3>Unable to load properties.</h3><p></p></div>';body.querySelector('p').textContent=error.message;}
+await inbox;
+}
+function setupInbox(mount) {
+  const status = $('#inbox-status', mount);
+  const list = $('#inbox-messages', mount);
+  const refresh = $('#inbox-refresh', mount);
+  const pagination = $('#inbox-pagination', mount);
+  const previous = $('#inbox-previous', mount);
+  const next = $('#inbox-next', mount);
+  let page = 1;
+  let pages = 1;
+  let loading = false;
+  let deleting = false;
+
+  async function load(target = page) {
+    if (loading || deleting) return;
+    loading = true;
+    status.textContent = 'Loading enquiries…';
+    refresh.disabled = previous.disabled = next.disabled = true;
+    list.setAttribute('aria-busy', 'true');
+    list.replaceChildren();
+    try {
+      let result = await ctx.api.messagePage(target);
+      const lastPage = Math.max(1, Math.ceil(result.total / result.pageSize));
+      if (target > lastPage) result = await ctx.api.messagePage(lastPage);
+      if (!list.isConnected) return;
+      page = result.page;
+      pages = Math.max(1, Math.ceil(result.total / result.pageSize));
+      status.textContent = result.total
+        ? `${result.total} ${result.total === 1 ? 'enquiry' : 'enquiries'} · Page ${page} of ${pages}`
+        : 'No website enquiries yet.';
+      list.innerHTML = result.messages.map(message => {
+        const received = new Date(message.created_at);
+        return `<article class="admin-message">
+          <strong>${esc(message.name)}</strong>
+          <p>${esc(message.email)} · <time datetime="${esc(message.created_at)}">${esc(received.toLocaleDateString('en-GB'))}</time></p>
+          <p class="admin-message-text">${esc(message.message)}</p>
+          <button class="btn outline small" type="button" data-delete-message="${esc(message.id)}">Delete enquiry</button>
+        </article>`;
+      }).join('');
+      pagination.hidden = pages <= 1;
+      const deleteButtons = $$('[data-delete-message]', list);
+      for (const button of deleteButtons) {
+        button.onclick = async () => {
+          const confirmed = await confirmAction({
+            title: 'Delete this enquiry?',
+            message: 'This removes the website enquiry from the property studio.',
+            action: 'Delete enquiry',
+            danger: true,
+          });
+          if (!confirmed || deleting || !button.isConnected) return;
+          deleting = true;
+          const enabled = [refresh, previous, next, ...deleteButtons].filter(control => !control.disabled);
+          enabled.forEach(control => { control.disabled = true; });
+          try {
+            await ctx.api.deleteMessage(button.dataset.deleteMessage);
+          } catch (error) {
+            toast(error.message);
+            return;
+          } finally {
+            deleting = false;
+            enabled.forEach(control => { control.disabled = false; });
+          }
+          await load();
+          toast('Enquiry deleted.');
+        };
+      }
+    } catch (error) {
+      status.textContent = `Unable to load enquiries. ${error.message}`;
+      pagination.hidden = true;
+    } finally {
+      loading = false;
+      refresh.disabled = false;
+      previous.disabled = page <= 1;
+      next.disabled = page >= pages;
+      list.removeAttribute('aria-busy');
+    }
+  }
+
+  refresh.onclick = () => load();
+  previous.onclick = () => load(page - 1);
+  next.onclick = () => load(page + 1);
+  return load();
+}
 function confirmAction({title,message,action='Confirm',danger=false}){return new Promise(resolve=>{const d=$('#confirm-dialog');d.innerHTML=`<h2>${esc(title)}</h2><p>${esc(message)}</p><div class="admin-toolbar"><button class="btn outline" id="confirm-cancel">Cancel</button><button class="btn ${danger?'danger':''}" id="confirm-action">${esc(action)}</button></div>`;let result=false;d.onclose=()=>{d.onclose=null;resolve(result);};$('#confirm-cancel').onclick=()=>d.close();$('#confirm-action').onclick=()=>{result=true;d.close();};d.showModal();$('#confirm-cancel').focus();});}
 async function deleteListing(p){const accepted=await confirmAction({title:'Delete this property?',message:`“${cleanTitle(p.title)}” will be permanently deleted, together with its owner contact, photos and video. This cannot be undone.`,action:'Delete permanently',danger:true});if(!accepted)return;try{const result=await ctx.api.delete(p.id);await dashboard(result.cleanupFailed?'Listing deleted. Some unused media files could not be removed.':'Listing, owner contact and media deleted.');await ctx.onChange();}catch(error){toast(error.message);}}
 const detailFields=[['land_sqm','Land size (m²)','number'],['max_guests','Maximum guests','number'],['minimum_duration','Minimum rental duration','text'],['available_from','Available from','date'],['availability_confirmed_on','Availability last confirmed','date'],['availability_notes','Availability notes','textarea'],['deposit_terms','Deposit & payment terms','textarea'],['electricity_terms','Electricity terms','textarea'],['water_terms','Water terms','textarea'],['pet_policy','Pet policy','text'],['other_terms','Other conditions','textarea'],['nearby_verified','Verified nearby places (only confirmed facts)','textarea'],['map_url','Owner-approved Google Maps link (optional)','url']];

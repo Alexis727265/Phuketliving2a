@@ -565,3 +565,17 @@
   border-color: var(--teal);
   box-shadow: inset 0 0 0 1px var(--teal);
 }
+
+.admin-messages {
+  margin-bottom: 1.5rem;
+}
+.admin-message-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#inbox-pagination {
+  margin-block: .75rem;
+}
+#inbox-pagination[hidden] {
+  display: none;
+}

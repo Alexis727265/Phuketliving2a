@@ -408,3 +408,32 @@ test('cookie settings save and show both choices without measuring the settings 
   assert.equal(JSON.parse(stored).value, 'deny');
   assert.match(english.textContent, /is off/);
 });
+
+test('website enquiries can be read beyond the old 100-row inbox limit', async () => {
+  const {env, send} = harness();
+  const api = createApi(send);
+  const createdAt = '2026-12-12T00:00:00.000Z';
+  const ids = Array.from({length: 101}, () => randomUUID()).sort().reverse();
+  const insert = env.DB.prepare('INSERT INTO pl2_messages (id,name,email,message,created_at) VALUES (?,?,?,?,?)');
+  await env.DB.batch(ids.map(id => insert.bind(id, 'Website inquiry', 'example@example.invalid', id, createdAt)));
+
+  assert.equal((await api.messages()).length, 100);
+  const seen = [];
+  for (let page = 1; page <= 5; page++) {
+    const result = await api.messagePage(page);
+    assert.equal(result.total, 101);
+    assert.equal(result.page, page);
+    assert.equal(result.pageSize, 25);
+    seen.push(...result.messages.map(entry => entry.id));
+  }
+  assert.deepEqual(seen, ids);
+  const protectedResponse = await cloudRoute(new Request('https://stage.invalid/studio/api/messages?page=5'), env);
+  assert.equal(protectedResponse.status, 401);
+  await assert.rejects(api.messagePage(0), /Choose a valid inquiry page/);
+
+  await api.deleteMessage(ids.at(-1));
+  const last = await api.messagePage(5);
+  assert.equal(last.total, 100);
+  assert.deepEqual(last.messages, []);
+  assert.equal((await api.messagePage(4)).messages.length, 25);
+});

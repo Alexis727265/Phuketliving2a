@@ -45,6 +45,7 @@ export function createApi(send = globalThis.fetch) {
     get(id, {admin = false} = {}) { return admin ? manage(rowPath(id)) : call(rowPath(id)); },
     all() { return manage('properties'); },
     messages() { return manage('messages'); },
+    messagePage(page) { return manage('messages?' + new URLSearchParams({page})); },
     deleteMessage(id) { return manage('messages/' + idsafe(id), {method:'DELETE'}); },
     contacts(id) { return manage('contacts/' + idsafe(id)); },
     saveContact(id, {name,email,phone}) { return manage('contacts/' + idsafe(id), {method:'PUT',data:{name:name||null,email:email||null,phone:phone||null}}); },

@@ -1,5 +1,5 @@
 import {photoCredits} from '../discovery.mjs';
-import {property,rows,search,insert,encode} from './store.mjs';
+import {property,rows,search,insert,encode,decode} from './store.mjs';
 import {json,fail,photoPath,mediaResponse,putPhoto,upload} from './media.mjs';
 import {adminIdentity} from './auth.mjs';
 import {validate} from './listing.mjs';
@@ -57,7 +57,25 @@ export async function adminRoute(req,env,tail,identity) {
   if(m==='GET'&&!path){
     if(action==='session')return json(identity);
     if(action==='properties')return json(await rows(DB.prepare('SELECT * FROM pl2_properties ORDER BY updated_at DESC')));
-    if(action==='messages')return json(await rows(DB.prepare('SELECT * FROM pl2_messages ORDER BY created_at DESC LIMIT 100')));
+    if(action==='messages'){
+      const query = new URL(req.url).searchParams;
+      if (!query.has('page')) {
+        return json(await rows(DB.prepare('SELECT * FROM pl2_messages ORDER BY created_at DESC LIMIT 100')));
+      }
+      const requestedPage = query.get('page');
+      const page = Number(requestedPage);
+      const pageSize = 25;
+      const offset = (page - 1) * pageSize;
+      if (!/^[1-9][0-9]*$/.test(requestedPage) || !Number.isSafeInteger(offset)) {
+        throw fail('Choose a valid inquiry page.');
+      }
+      const [count, listed] = await DB.batch([
+        DB.prepare('SELECT COUNT(*) AS total FROM pl2_messages'),
+        DB.prepare('SELECT id,name,email,message,created_at FROM pl2_messages ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?')
+          .bind(pageSize, offset),
+      ]);
+      return json({messages:listed.results.map(decode), total:count.results[0].total, page, pageSize});
+    }
   }
   if(action==='uploads')return upload(req,env,path);
   if(action==='images'&&photoPath(path)){
