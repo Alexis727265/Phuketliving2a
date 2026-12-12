@@ -12,7 +12,16 @@ export function createApi(send = globalThis.fetch) {
     if (data !== undefined) { body = JSON.stringify(data); type = 'application/json'; }
     if (type) headers['content-type'] = type;
     const res = await send((admin ? '/studio/api/' : '/api/') + path, {method, headers, body, signal});
-    const value = res.status === 204 ? null : await res.json().catch(() => null);
+    if (admin && (res.redirected || res.status === 401)) {
+      loggedIn = false;
+      throw Error('Your admin session has expired. Sign in again before retrying.');
+    }
+    let value;
+    try { value = res.status === 204 ? null : await res.json(); }
+    catch (error) {
+      if (error.name === 'AbortError') throw error;
+      throw Error('The site returned an unexpected response. Please try again.');
+    }
     if (!res.ok) throw Error(value?.error || 'Unable to complete the request.');
     return value;
   }
@@ -82,6 +91,10 @@ export function createApi(send = globalThis.fetch) {
       onProgress?.(100);
     },
     async videoPreview(path) { return (await manage('preview/'+path, {method:'POST'})).url; },
-    sendForm(form) { return call('submit', {method:'POST',body:form}); },
+    async sendForm(form) {
+      const result = await call('submit', {method:'POST',body:form});
+      if (result?.ok !== true) throw Error('Delivery could not be confirmed. Please try again.');
+      return result;
+    },
   };
 }

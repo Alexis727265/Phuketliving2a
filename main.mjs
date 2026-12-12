@@ -1,9 +1,10 @@
+import {roomFacts} from './cloudflare/listing.mjs';
 import {discoveryPhoto,discoveryAreas,heroPhotoCredit,photoCredits} from './discovery.mjs';
 import {config} from './config.mjs';
 import {areaGroups, areaOptionKey, isCatalogueArea} from './areas.mjs';
 import {createApi,imageUrl} from './cloudflare/client.mjs';
 import {listingVideoUrl} from './video.mjs';
-import {$,$$,esc,cleanTitle,photoAlt,price,period,ref,link,whatsapp,toast,share,copy,favorites,favoriteButton,syncFavorites,card,observe,storageGet} from './ui.mjs';
+import {$,$$,esc,cleanTitle,photoAlt,price,period,ref,link,whatsapp,toast,share,copy,favorites,favoriteButton,syncFavorites,card,observe,readFavorites} from './ui.mjs';
 const api=createApi();let cache=new Map(),facets=[],page=1,requestId=0,abort,searchTimer,savedOnly=false,viewList=false,currentProperty=null;
 const filterForm=$('#filters');const searchKeys=['q','offer','type','min','max','beds','baths','size','land','guests','term','period','now'];
 function formParams(){const data=new FormData(filterForm);return {...Object.fromEntries(data),areas:data.getAll('area'),features:data.getAll('feature'),sort:$('#sort').value,page,...(savedOnly?{ids:[...favorites]}:{})};}
@@ -34,6 +35,7 @@ function selectAreas(names) {
   syncAreaPicker();
 }
 function restoreFilters() {
+  areaQuery.value = '';
   const params = new URL(location.href).searchParams;
   for (const key of searchKeys) {
     const input = filterForm.elements[key];
@@ -48,11 +50,17 @@ function restoreFilters() {
   const sort = $('#sort');
   const value = params.get('sort');
   sort.value = [...sort.options].some(option => option.value === value) ? value : 'newest';
-  page = Math.max(1, Number(params.get('page')) || 1);
+  page = Math.max(1, Math.min(100000, Number.parseInt(params.get('page'),10) || 1));
   savedOnly = params.get('saved') === '1';
 }
 function syncBudget() {
   const max = filterForm.elements.max.value;
+  const min = filterForm.elements.min.value;
+  const invalid = min !== '' && max !== '' && Number(min) > Number(max);
+  const message = invalid ? 'Maximum price must be at least the minimum price.' : '';
+  filterForm.elements.max.setCustomValidity(message);
+  $('#budget-error').textContent = message;
+  $('#budget-error').hidden = !invalid;
   const slider = $('#budget-slider');
   slider.value = max === '' ? slider.max : max;
   $('#budget-output').textContent = max === '' ? 'Any budget' : '฿' + Number(max).toLocaleString('en-US');
@@ -64,14 +72,30 @@ function searchAreaValues(areas) {
   const variants = facets.map(property => property.location).filter(location => customKeys.has(areaOptionKey(location)));
   return [...new Set([...areas, ...variants])];
 }
-async function search({persist=true}={}){clearTimeout(searchTimer);syncBudget();const n=++requestId;abort?.abort();abort=new AbortController();if(persist)persistFilters();chips();$('#result-count').textContent='Finding your next chapter…';$('#results').setAttribute('aria-busy','true');try{const params=formParams();const result=await api.search({...params,areas:searchAreaValues(params.areas)},{signal:abort.signal});if(n!==requestId)return;if(!result.rows.length&&page>1){page=1;return search();}result.rows.forEach(p=>cache.set(p.id,p));$('#result-count').textContent=`${result.count} ${result.count===1?'property':'properties'}${savedOnly?' saved':''}`;$('#results').className='property-grid results-grid'+(viewList?' list-view':'');$('#results').innerHTML=result.rows.length?result.rows.map(card).join(''):`<div class="empty"><span class="sun-mark"><img class="brand-emblem" src="/brand-mark.png" width="40" height="33" alt=""></span><h3>Your place is still out there.</h3><p>${savedOnly?'Tap the heart on any property to save it here.':'Try a wider area, a different budget, or fewer preferences.'}</p><button class="btn outline" id="empty-clear">Explore all properties <svg class="arrow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg></button><p class="empty-contact"><a href="https://wa.me/66960122530">Or tell us what you’re looking for</a></p></div>`;$('#empty-clear')?.addEventListener('click',clearFilters);const total=Math.ceil(result.count/12);const pages=[];for(let i=1;i<=total;i++)if(i===1||i===total||Math.abs(i-page)<3)pages.push(i);$('#pagination').innerHTML=pages.map(i=>`<button ${i===page?'aria-current="page"':''} data-page="${i}" aria-label="Go to page ${i}">${i}</button>`).join('');$$('[data-page]').forEach(b=>b.onclick=()=>{page=Number(b.dataset.page);search();$('#explore').scrollIntoView();});syncFavorites();}catch(error){if(error.name==='AbortError'||n!==requestId)return;$('#result-count').textContent='Unable to load properties';$('#results').innerHTML='<div class="empty"><h3>A little pause in paradise.</h3><p>We couldn’t load the collection. Please check your connection and try again.</p><button id="retry" class="btn">Try again <svg class="arrow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg></button></div>';$('#retry').onclick=()=>search();}finally{if(n===requestId)$('#results').removeAttribute('aria-busy');}}
+async function search({persist=true}={}){clearTimeout(searchTimer);syncBudget();const n=++requestId;abort?.abort();abort=new AbortController();if(persist)persistFilters();chips();
+  if (!filterForm.checkValidity()) {
+    $('#result-count').textContent = $('#budget-error').textContent || 'Check the numbers in your filters.';
+    $('#pagination').replaceChildren();
+    $('#results').replaceChildren();
+    $('#results').removeAttribute('aria-busy');
+    return;
+  }
+  $('#result-count').textContent='Finding your next chapter…';$('#results').setAttribute('aria-busy','true');try{const params=formParams();const result=await api.search({...params,areas:searchAreaValues(params.areas)},{signal:abort.signal});if(n!==requestId)return;if(!result.rows.length&&page>1){page=1;return search();}result.rows.forEach(p=>cache.set(p.id,p));$('#result-count').textContent=`${result.count} ${result.count===1?'property':'properties'}${savedOnly?' saved':''}`;$('#results').className='property-grid results-grid'+(viewList?' list-view':'');$('#results').innerHTML=result.rows.length?result.rows.map(card).join(''):`<div class="empty"><span class="sun-mark"><img class="brand-emblem" src="/brand-mark.png" width="40" height="33" alt=""></span><h3>Your place is still out there.</h3><p>${savedOnly?'Tap the heart on any property to save it here.':'Try a wider area, a different budget, or fewer preferences.'}</p><button class="btn outline" id="empty-clear">Explore all properties <svg class="arrow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg></button><p class="empty-contact"><a href="https://wa.me/66960122530">Or tell us what you’re looking for</a></p></div>`;$('#empty-clear')?.addEventListener('click',clearFilters);const total=Math.ceil(result.count/12);const pages=[];for(let i=1;i<=total;i++)if(i===1||i===total||Math.abs(i-page)<3)pages.push(i);$('#pagination').innerHTML=pages.map(i=>`<button ${i===page?'aria-current="page"':''} data-page="${i}" aria-label="Go to page ${i}">${i}</button>`).join('');$$('[data-page]').forEach(b=>b.onclick=()=>{page=Number(b.dataset.page);
+  showCollection(filterSnapshot(collectionUrl()));});syncFavorites();}catch(error){if(error.name==='AbortError'||n!==requestId)return;$('#pagination').replaceChildren();$('#result-count').textContent='Unable to load properties';$('#results').innerHTML='<div class="empty"><h3>A little pause in paradise.</h3><p>We couldn’t load the collection. Please check your connection and try again.</p><button id="retry" class="btn">Try again <svg class="arrow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg></button></div>';$('#retry').onclick=()=>search();}finally{if(n===requestId)$('#results').removeAttribute('aria-busy');}}
 function clearFilters(){filterForm.reset();syncAreaPicker();$('#sort').value='newest';savedOnly=false;page=1;search();}
-function setFilter(values){filterForm.reset();savedOnly=false;for(const [key,value]of Object.entries(values)){if(key==='area')selectAreas([value]);else if(filterForm.elements[key])filterForm.elements[key].value=value;}syncAreaPicker();page=1;search();$('#explore').scrollIntoView();}
+function setFilter(values) {
+  const url = collectionUrl();
+  for (const [key, value] of Object.entries(values)) {
+    if (value) url.searchParams.set(key, value);
+  }
+  showCollection({url, state:null});
+}
 const areaQuery = $('#area-query');
 const collectionUrl = () => new URL('/#explore', location.origin);
 let beforeSaved;
 
 function showCollection({url, state}) {
+  openFilters(false);
   if ($('#home-page').hidden) showHome();
   history.pushState(state, '', url);
   restoreFilters();
@@ -92,13 +116,7 @@ function toggleSaved() {
 }
 
 function goToMapArea(area) {
-  const url = new URL('/', location.origin);
-  url.searchParams.set('area', area);
-  url.hash = 'explore';
-  history.pushState(null, '', url);
-  areaQuery.value = '';
   setFilter({area});
-  $('#explore').focus({preventScroll:true});
 }
 
 const mapAreaForm = $('#island-area-form');
@@ -108,13 +126,20 @@ mapAreaForm.onsubmit = event => {
 };
 
 const mapStage = $('#island-stage');
-const mapObserver = new IntersectionObserver(([entry]) => {
-  if (!entry.isIntersecting) return;
-  mapObserver.disconnect();
+function loadMap() {
   import('./phuket-map.mjs').then(({mountPhuketMap}) => mountPhuketMap(mapStage))
     .catch(() => { $('#island-map-status').textContent = 'Map unavailable. Browse all Phuket areas below.'; });
-}, {rootMargin: '180px'});
-mapObserver.observe(mapStage);
+}
+if ('IntersectionObserver' in window) {
+  const mapObserver = new IntersectionObserver(([entry]) => {
+    if (!entry.isIntersecting) return;
+    mapObserver.disconnect();
+    loadMap();
+  }, {rootMargin: '180px'});
+  mapObserver.observe(mapStage);
+} else {
+  $('#island-map-status').textContent = 'Browse all Phuket areas below.';
+}
 
 function syncAreaPicker() {
   const query = areaQuery.value.trim().toLowerCase();
@@ -150,19 +175,23 @@ function populateAreas() {
     ).join('')}</ul></div>`
   ).join('');
 }
-function populateFacets(){populateAreas();const types=[...new Set(facets.map(p=>p.property_type))].sort();const features=[...new Set(facets.flatMap(p=>p.features||[]))].sort();$('#type-filter').innerHTML='<option value="">All types</option>'+types.map(x=>`<option>${esc(x)}</option>`).join('');$('#amenity-filters').innerHTML=features.map(x=>`<label class="check"><input name="feature" type="checkbox" value="${esc(x)}">${esc(x)}</label>`).join('');const max=Math.max(...facets.map(p=>Number(p.price)),1000000);$('#budget-slider').max=String(max);$('#budget-slider').value=String(max);const hasLand=facets.some(p=>p.details?.land_sqm);const hasGuests=facets.some(p=>p.details?.max_guests);const hasTerm=facets.some(p=>p.details?.rental_term);const hasNow=facets.some(p=>p.details?.availability_confirmed_on&&p.details?.available_now);for(const [key,supported]of [['land',hasLand],['guests',hasGuests],['term',hasTerm],['now',hasNow]])filterForm.elements[key].closest('label').hidden=!supported;}
+function populateFacets(){populateAreas();const types=[...new Set(facets.map(p=>p.property_type))].sort();
+  for (const type of ['Condo or Apartment', 'Villa']) if (!types.includes(type)) types.push(type);
+  const features=[...new Set(facets.flatMap(p=>p.features||[]))].sort();$('#type-filter').innerHTML='<option value="">All types</option>'+types.map(x=>`<option>${esc(x)}</option>`).join('');$('#amenity-filters').innerHTML=features.map(x=>`<label class="check"><input name="feature" type="checkbox" value="${esc(x)}">${esc(x)}</label>`).join('');const max=Math.ceil(Math.max(...facets.map(p=>Number(p.price)),1000000)/5000)*5000;$('#budget-slider').max=String(max);$('#budget-slider').value=String(max);const hasLand=facets.some(p=>p.details?.land_sqm);const hasGuests=facets.some(p=>p.details?.max_guests);const hasTerm=facets.some(p=>p.details?.rental_term);const hasNow=facets.some(p=>p.details?.availability_confirmed_on&&p.details?.available_now);for(const [key,supported]of [['land',hasLand],['guests',hasGuests],['term',hasTerm],['now',hasNow]])filterForm.elements[key].closest('label').hidden=!supported;}
 async function homeContent(){try{const rows=await api.highlights();rows.forEach(p=>cache.set(p.id,p));const featured=rows.filter(p=>p.featured);$('#featured-title').innerHTML=featured.length?'Featured <em>island retreats.</em>':'New to <em>the collection.</em>';$('#featured-results').innerHTML=(featured.length?featured:rows).slice(0,3).map(card).join('');
 $('#area-grid').innerHTML=discoveryAreas.map(area=>`<a class="area-card reveal" href="/?area=${encodeURIComponent(area.area)}#explore" data-area="${esc(area.area)}"><img src="${esc(discoveryPhoto(area.key))}" alt="${esc(area.alt)}" loading="lazy" width="640" height="800"><small>EXPLORE THE NEIGHBORHOOD</small><h3>${esc(area.name)}</h3><div class="area-caption">${esc(area.caption)}</div><span><svg class="arrow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg></span></a>`).join('');
-const configs=[{key:'villas',title:'Villas & private escapes',label:'ROOM TO BREATHE',alt:'Illustrative private pool villa with a tranquil terrace',filter:{type:'Villa'}},{key:'apartments',title:'Coastal apartments',label:'YOUR ISLAND HIDEAWAY',alt:'Illustrative contemporary apartment interior',filter:{type:'Condo'}},{key:'long-stay',title:'A longer kind of stay',label:'MAKE YOURSELF AT HOME',alt:'Illustrative light-filled living room with natural furnishings',filter:{offer:'rent',period:'month'}},{key:'ownership',title:'Your own place in Phuket',label:'A NEW CHAPTER',alt:'Illustrative modern home with a pool',filter:{offer:'sale'}}];
+const configs=[{key:'villas',title:'Villas & private escapes',label:'ROOM TO BREATHE',alt:'Illustrative private pool villa with a tranquil terrace',filter:{type:'Villa'}},{key:'apartments',title:'Coastal apartments',label:'YOUR ISLAND HIDEAWAY',alt:'Illustrative contemporary apartment interior',filter:{type:'Condo or Apartment'}},{key:'long-stay',title:'A longer kind of stay',label:'MAKE YOURSELF AT HOME',alt:'Illustrative light-filled living room with natural furnishings',filter:{offer:'rent',period:'month'}},{key:'ownership',title:'Your own place in Phuket',label:'A NEW CHAPTER',alt:'Illustrative modern home with a pool',filter:{offer:'sale'}}];
 $('#collection-grid').innerHTML=configs.map((c,i)=>`<a class="collection-card reveal" href="/?${new URLSearchParams(c.filter)}#explore" data-collection="${i}"><img src="${esc(discoveryPhoto(c.key))}" alt="${esc(c.alt)}" loading="lazy" width="1200" height="627"><p>${c.label}</p><h3>${c.title}</h3><span>Find your place <svg class="arrow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg></span></a>`).join('');
-$$('[data-collection]').forEach(a=>a.onclick=e=>{e.preventDefault();setFilter(configs[Number(a.dataset.collection)].filter);});
+$$('[data-collection]').forEach(a=>a.onclick=e=>{if(modifiedClick(e))return;e.preventDefault();setFilter(configs[Number(a.dataset.collection)].filter);});
 syncFavorites();observe();}catch{$('#featured-results').innerHTML='<p>Explore the full collection below, or contact us directly.</p>';}}
 const heroPhotoCreditSlot = $('#hero-photo-credit');
 if (['/', '/index.html'].includes(location.pathname) && !heroPhotoCreditSlot.hasChildNodes()) {
   heroPhotoCreditSlot.innerHTML = heroPhotoCredit(config.heroImage);
 }
 
+let detailRequest = 0;
 function showHome(){
+  detailRequest++;
   heroPhotoCreditSlot.innerHTML = heroPhotoCredit(config.heroImage);
   $('#lightbox').close();
   currentProperty = null;
@@ -170,11 +199,12 @@ function showHome(){
   $('#detail-page').hidden = true;
   $('#detail-page').replaceChildren();
   $('#home-page').hidden = false;
-  document.title = 'Phuket Living — Your island. Your escape.';
+  document.title = 'Phuket Property for Rent & Sale | Phuket Living';
+  $('meta[name=description]').content = 'Find condos, apartments, houses and pool villas for rent or sale in Phuket. Browse monthly rentals in Patong, Kata, Karon, Bang Tao, Rawai and more.';
   $('#server-content')?.remove();
 }
-function detailMarkup(p,preview=false){const imgs=(p.image_paths||[]).slice(0,10);const video=listingVideoUrl(p);const d=p.details||{};const facts=[[p.bedrooms===0?'Studio':p.bedrooms,p.bedrooms===0?'layout':'bedrooms'],[p.bathrooms,'bathrooms'],...(p.size_sqm?[[Number(p.size_sqm).toLocaleString(),'m² interior']]:[]),...(d.land_sqm?[[Number(d.land_sqm).toLocaleString(),'m² land']]:[]),...(d.max_guests?[[d.max_guests,'guests']]:[])];const details=[['Furnishing',d.furnishing],['Pet policy',d.pet_policy],['Rental duration',({short:'Short term',long:'Long term',flexible:'Flexible'})[d.rental_term]],['Minimum rental',d.minimum_duration],['Deposit & payment',d.deposit_terms],['Electricity',d.electricity_terms],['Water',d.water_terms],['Other conditions',d.other_terms],['Availability',d.availability_notes],['Available from',d.available_from],['Availability confirmed',d.availability_confirmed_on]].filter(x=>x[1]);return `<div class="detail-wrap"><div class="detail-breadcrumb"><a href="/#explore" data-back>← Back to the collection</a><span>${preview?'PRIVATE PREVIEW':esc(p.property_type)+' · PHUKET'}</span></div><div class="detail-title-row"><div><p class="eyebrow">${esc(p.location)} · ${p.offer==='sale'?'FOR SALE':'FOR RENT'}</p><h1 tabindex="-1">${esc(cleanTitle(p.title))}</h1><p>${esc(p.property_type)} · ${esc(p.location)}, Phuket</p></div><div>${favoriteButton(p,'detail-favorite')}${!preview?'<button class="btn outline small" data-detail-share>Share listing <svg class="arrow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg></button>':''}</div></div>${imgs.length?`<div class="detail-gallery ${imgs.length===1?'single':''}">${imgs.slice(0,3).map((img,i)=>`<button data-gallery="${i}" aria-label="View photo ${i+1}: ${esc(photoAlt(p,i))}"><img src="${esc(imageUrl(img))}" alt="${esc(photoAlt(p,i))}" ${i?'loading="lazy"':''} width="1200" height="850"></button>`).join('')}<button type="button" class="gallery-more" id="gallery-open">⊞ View ${imgs.length} ${imgs.length===1?'photo':'photos'}</button></div>`:video?'':'<div class="empty"><p>Photos have not yet been added to this listing.</p></div>'}${video?`<section class="listing-video"><h2>Property video</h2><video controls playsinline preload="none" src="${esc(video)}" aria-label="Property video"></video><p class="feedback" role="status" hidden></p></section>`:''}<div class="detail-layout"><div><div class="detail-facts">${facts.map(([n,l])=>`<span><strong>${esc(n)}</strong>${l}</span>`).join('')}</div><section class="detail-section"><p class="eyebrow">WELCOME TO YOUR NEXT CHAPTER</p><h2>About this property</h2><p class="description">${esc(p.description)}</p></section>${p.features?.length?`<section class="detail-section"><h2>The details that matter</h2><div class="detail-amenities">${p.features.map(f=>`<span>${esc(f)}</span>`).join('')}</div></section>`:''}${details.length?`<section class="detail-section"><h2>Good to know</h2><dl class="detail-terms">${details.map(([k,v])=>`<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl></section>`:''}<section class="detail-section"><h2>Your corner of Phuket</h2><p>${esc(p.location)}, Phuket, Thailand</p><p class="detail-location-note">Contact us for the precise location and a private viewing.</p>${d.map_url&&/^https:\/\/(www\.)?(google\.com\/maps|maps\.google\.com|maps\.app\.goo\.gl)\//.test(d.map_url)?`<a class="text-link" href="${esc(d.map_url)}" target="_blank" rel="noopener">View owner-provided map <svg class="arrow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg></a>`:''}${d.nearby_verified?`<details class="details-accordion"><summary>Nearby places · verified listing information</summary><p class="description">${esc(d.nearby_verified)}</p></details>`:''}</section><p class="reference">REFERENCE: ${esc(ref(p))}<br>PROPERTY ID: ${esc(p.id)}</p></div><aside class="inquiry-card"><strong class="detail-price">${price(p)} <small>${period(p)}</small></strong><p>${p.offer==='sale'?'Make your next move.':'Your next island chapter starts here.'}</p><div class="field-pair"><label>Preferred arrival<input type="date" id="inquiry-start"></label><label>Preferred departure<input type="date" id="inquiry-end"></label></div><label>Guests for this inquiry<input id="inquiry-guests" type="number" min="1" max="${d.max_guests||100}" placeholder="Number of guests"></label><a class="btn" id="inquiry-whatsapp" href="${esc(whatsapp(p))}" target="_blank" rel="noopener">Ask on WhatsApp <svg class="arrow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg></a><a class="btn outline" href="${esc(whatsapp(p,'I would like to request a viewing'))}" target="_blank" rel="noopener">Request a viewing on WhatsApp <svg class="arrow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg></a>${!preview?'<button class="text-button" id="detail-copy">Copy property link</button>':''}<p class="inquiry-note">Inquiries are free.<br>Availability and final terms are confirmed directly.<br>WhatsApp: +66 96 012 2530</p></aside></div></div>${!preview?`<div class="mobile-inquiry"><strong>${price(p)}<small>${period(p)||(p.offer==='sale'?'Sale price':'Rental rate')}</small></strong><a class="btn" id="mobile-inquiry-whatsapp" href="${esc(whatsapp(p))}" target="_blank" rel="noopener">Inquire on WhatsApp <svg class="arrow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg></a></div>`:''}`;}
-async function openProperty(id,{push=true,property,preview=false}={}){try{const p=property||cache.get(id)||await api.get(id);if(!p){if(!push)location.replace('/#explore');else toast('This listing is unavailable or is no longer published.');return;}cache.set(p.id,p);currentProperty=p;if(push&&!preview){clearTimeout(searchTimer);if(location.pathname==='/'||location.pathname==='/index.html')persistFilters();history.pushState(null,'','/property/'+p.id);}$('#home-page').hidden=true;$('#detail-page').hidden=false;$('#detail-page').innerHTML=detailMarkup(p,preview);
+function detailMarkup(p,preview=false){const imgs=(p.image_paths||[]).slice(0,10);const video=listingVideoUrl(p);const d=p.details||{};const facts=[...roomFacts(p),...(p.size_sqm?[[Number(p.size_sqm).toLocaleString(),'m² interior']]:[]),...(d.land_sqm?[[Number(d.land_sqm).toLocaleString(),'m² land']]:[]),...(d.max_guests?[[d.max_guests,Number(d.max_guests)===1?'guest':'guests']]:[])];const details=[['Furnishing',d.furnishing],['Pet policy',d.pet_policy],['Rental duration',({short:'Short term',long:'Long term',flexible:'Flexible'})[d.rental_term]],['Minimum rental',d.minimum_duration],['Deposit & payment',d.deposit_terms],['Electricity',d.electricity_terms],['Water',d.water_terms],['Other conditions',d.other_terms],['Availability',d.availability_notes],['Available from',d.available_from],['Availability confirmed',d.availability_confirmed_on]].filter(x=>x[1]);return `<div class="detail-wrap"><div class="detail-breadcrumb"><a href="/#explore" data-back>← Back to the collection</a><span>${preview?'PRIVATE PREVIEW':esc(p.property_type)+' · PHUKET'}</span></div><div class="detail-title-row"><div><p class="eyebrow">${esc(p.location)} · ${p.offer==='sale'?'FOR SALE':'FOR RENT'}</p><h1 tabindex="-1">${esc(cleanTitle(p.title))}</h1><p>${esc(p.property_type)} · ${esc(p.location)}, Phuket</p></div><div>${favoriteButton(p,'detail-favorite')}${!preview?'<button class="btn outline small" data-detail-share>Share listing <svg class="arrow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg></button>':''}</div></div>${imgs.length?`<div class="detail-gallery ${imgs.length===1?'single':''}">${imgs.slice(0,3).map((img,i)=>`<button data-gallery="${i}" aria-label="View photo ${i+1}: ${esc(photoAlt(p,i))}"><img src="${esc(imageUrl(img))}" alt="${esc(photoAlt(p,i))}" ${i?'loading="lazy"':''} width="1200" height="850"></button>`).join('')}<button type="button" class="gallery-more" id="gallery-open">⊞ View ${imgs.length} ${imgs.length===1?'photo':'photos'}</button></div>`:video?'':'<div class="empty"><p>Photos have not yet been added to this listing.</p></div>'}${video?`<section class="listing-video"><h2>Property video</h2><video controls playsinline preload="none" src="${esc(video)}" aria-label="Property video"></video><p class="feedback" role="status" hidden></p></section>`:''}<div class="detail-layout"><div><div class="detail-facts">${facts.map(([n,l])=>`<span><strong>${esc(n)}</strong>${l}</span>`).join('')}</div><section class="detail-section"><p class="eyebrow">WELCOME TO YOUR NEXT CHAPTER</p><h2>About this property</h2><p class="description">${esc(p.description)}</p></section>${p.features?.length?`<section class="detail-section"><h2>The details that matter</h2><div class="detail-amenities">${p.features.map(f=>`<span>${esc(f)}</span>`).join('')}</div></section>`:''}${details.length?`<section class="detail-section"><h2>Good to know</h2><dl class="detail-terms">${details.map(([k,v])=>`<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl></section>`:''}<section class="detail-section"><h2>Your corner of Phuket</h2><p>${esc(p.location)}, Phuket, Thailand</p><p class="detail-location-note">Contact us for the precise location and a private viewing.</p>${d.map_url&&/^https:\/\/(www\.)?(google\.com\/maps|maps\.google\.com|maps\.app\.goo\.gl)\//.test(d.map_url)?`<a class="text-link" href="${esc(d.map_url)}" target="_blank" rel="noopener">View owner-provided map <svg class="arrow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg></a>`:''}${d.nearby_verified?`<details class="details-accordion"><summary>Nearby places · verified listing information</summary><p class="description">${esc(d.nearby_verified)}</p></details>`:''}</section><p class="reference">REFERENCE: ${esc(ref(p))}<br>PROPERTY ID: ${esc(p.id)}</p></div><aside class="inquiry-card"><strong class="detail-price">${price(p)} <small>${period(p)}</small></strong><p>${p.offer==='sale'?'Make your next move.':'Your next island chapter starts here.'}</p><div class="field-pair"><label>Preferred arrival<input type="date" id="inquiry-start"></label><label>Preferred departure<input type="date" id="inquiry-end"></label></div><label>Guests for this inquiry<input id="inquiry-guests" type="number" min="1" max="${d.max_guests||100}" placeholder="Number of guests"></label><a class="btn" id="inquiry-whatsapp" href="${esc(whatsapp(p))}" target="_blank" rel="noopener">Ask on WhatsApp <svg class="arrow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg></a><a class="btn outline" href="${esc(whatsapp(p,'I would like to request a viewing'))}" target="_blank" rel="noopener">Request a viewing on WhatsApp <svg class="arrow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg></a>${!preview?'<button class="text-button" id="detail-copy">Copy property link</button>':''}<p class="inquiry-note">Inquiries are free.<br>Availability and final terms are confirmed directly.<br>WhatsApp: +66 96 012 2530</p></aside></div></div>${!preview?`<div class="mobile-inquiry"><strong>${price(p)}<small>${period(p)||(p.offer==='sale'?'Sale price':'Rental rate')}</small></strong><a class="btn" id="mobile-inquiry-whatsapp" href="${esc(whatsapp(p))}" target="_blank" rel="noopener">Inquire on WhatsApp <svg class="arrow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg></a></div>`:''}`;}
+async function openProperty(id,{push=true,property,preview=false}={}){try{const ticket=++detailRequest;const p=property||cache.get(id)||await api.get(id);if(ticket!==detailRequest)return;if(!p){if(!push)location.replace('/#explore');else toast('This listing is unavailable or is no longer published.');return;}cache.set(p.id,p);currentProperty=p;if(push&&!preview){clearTimeout(searchTimer);if(location.pathname==='/'||location.pathname==='/index.html')persistFilters();history.pushState({collection:location.href,searchText:history.state?.searchText},'','/property/'+p.id);}$('#home-page').hidden=true;$('#detail-page').hidden=false;$('#detail-page').innerHTML=detailMarkup(p,preview);
 const player=$('#detail-page .listing-video video');
 if(player)player.addEventListener('error',()=>{const note=player.nextElementSibling;note.hidden=false;note.textContent='This video is unavailable or cannot play on your device.';});
 document.body.classList.add('detail-mode');
@@ -183,12 +213,21 @@ $('#server-content')?.remove();
 document.title = cleanTitle(p.title) + ' | Phuket Living';
 $('meta[name=description]').content = p.description.slice(0, 160);
 const back = filterSnapshot(collectionUrl());
+if (history.state?.collection) {
+  const previous = new URL(history.state.collection,location.origin);
+  if (previous.origin === location.origin && ['/', '/index.html'].includes(previous.pathname)) {
+    previous.hash = 'explore';
+    back.url = previous;
+    back.state = {searchText:history.state.searchText};
+  }
+}
 const backLink = $('#detail-page [data-back]');
 backLink.href = back.url;
 backLink.onclick = event => {
   if (modifiedClick(event)) return;
   event.preventDefault();
-  showCollection(back);
+  if (history.state?.collection && new URL(history.state.collection,location.origin).hash === '#explore') history.back();
+  else showCollection(back);
 };
 $('#detail-page [data-detail-share]')?.addEventListener('click', () => share(p));
 $('#detail-copy')?.addEventListener('click', () => copy(link(p)));
@@ -200,7 +239,11 @@ $('#gallery-open')?.addEventListener('click', () => openGallery(p, 0));
 const start = $('#inquiry-start');
 const end = $('#inquiry-end');
 const guests = $('#inquiry-guests');
-const today = new Date().toLocaleDateString('en-CA', {timeZone:'Asia/Bangkok'});
+const today = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+if (p.offer === 'sale') {
+  start.closest('.field-pair').hidden = true;
+  guests.closest('label').hidden = true;
+}
 start.min = today;
 end.min = today;
 const inquiryLinks = [$('#inquiry-whatsapp'), $('#mobile-inquiry-whatsapp')].filter(Boolean);
@@ -212,7 +255,7 @@ function updateInquiry() {
     end.value ? 'Preferred departure: ' + end.value : '',
     guests.value ? 'Guests: ' + guests.value : '',
   ].filter(Boolean).join('\n');
-  const href = whatsapp(p, 'I would like to ask about availability', extras);
+  const href = p.offer === 'sale' ? whatsapp(p) : whatsapp(p, 'I would like to ask about availability', extras);
   for (const inquiryLink of inquiryLinks) inquiryLink.href = href;
 }
 for (const input of [start, end, guests]) input.addEventListener('input', updateInquiry);
@@ -237,19 +280,57 @@ lightboxImage.addEventListener('load', () => {
   );
 });
 let gallery=[],galleryIndex=0,swipeStart;function openGallery(p,index){gallery=(p.image_paths||[]).slice(0,10);galleryIndex=index;const box=$('#lightbox');const show=()=>{lightboxImage.src=imageUrl(gallery[galleryIndex]);lightboxImage.alt=photoAlt(p,galleryIndex);$('#lightbox-count').textContent=`${String(galleryIndex+1).padStart(2,'0')} / ${String(gallery.length).padStart(2,'0')}`;$('#lightbox-prev').disabled=gallery.length<2;$('#lightbox-next').disabled=gallery.length<2;};const move=n=>{galleryIndex=(galleryIndex+n+gallery.length)%gallery.length;show();};$('#lightbox-prev').onclick=()=>move(-1);$('#lightbox-next').onclick=()=>move(1);box.onkeydown=e=>{if(e.key==='ArrowRight')move(1);if(e.key==='ArrowLeft')move(-1);};lightboxImage.ontouchstart=e=>swipeStart=e.changedTouches[0].clientX;lightboxImage.ontouchend=e=>{const dx=e.changedTouches[0].clientX-swipeStart;if(Math.abs(dx)>40)move(dx<0?1:-1);};show();box.showModal();}
-function openFilters(open){const panel=$('#filter-panel');const returnFocus=!open&&panel.contains(document.activeElement)&&panel.classList.contains('open');panel.classList.toggle('open',open);$('#filters-open').setAttribute('aria-expanded',String(open));if(open){areaQuery.value='';syncAreaPicker();$('#filters-close').focus();}else if(returnFocus){$('#filters-open').focus();}}
-$('#filters-open').onclick=()=>openFilters(true);$('#filters-close').onclick=()=>{openFilters(false);$('#filters-open').focus();};document.addEventListener('keydown',e=>{if(e.key!=='Escape'||document.querySelector('dialog[open]'))return;openFilters(false);if($('#navigation').classList.contains('open')){$('#menu').click();$('#menu').focus();}});
+function openFilters(open){const panel=$('#filter-panel');const returnFocus=!open&&panel.contains(document.activeElement)&&panel.classList.contains('open');panel.classList.toggle('open',open);document.body.classList.toggle('filters-visible',open);$('#filters-open').setAttribute('aria-expanded',String(open));if(open){areaQuery.value='';syncAreaPicker();panel.scrollTop=0;$('#filters-close').focus();}else if(returnFocus){$('#filters-open').focus();}}
+$('#filters-open').onclick=()=>openFilters(true);
+const mobileFilters = matchMedia('(max-width:850px)');
+mobileFilters.addEventListener?.('change', () => openFilters(false));
+$('#filter-panel').addEventListener('keydown', event => {
+  if (event.key !== 'Tab' || !mobileFilters.matches) return;
+  const first = $('#filters-close');
+  const last = filterForm.querySelector('button[type=submit]');
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
+  }
+});
+$('#filters-close').onclick=()=>{openFilters(false);$('#filters-open').focus();};document.addEventListener('keydown',e=>{if(e.key!=='Escape'||document.querySelector('dialog[open]'))return;openFilters(false);if($('#navigation').classList.contains('open')){$('#menu').click();$('#menu').focus();}});
 filterForm.addEventListener('submit',e=>{e.preventDefault();page=1;search();openFilters(false);});filterForm.addEventListener('input',event=>{if(event.target===areaQuery)return;syncBudget();clearTimeout(searchTimer);searchTimer=setTimeout(()=>{page=1;search();},280);});$('#clear-filters').onclick=clearFilters;$('#sort').onchange=()=>{page=1;search();};$('#budget-slider').oninput=()=>{const slider=$('#budget-slider');const any=slider.value===slider.max;filterForm.elements.max.value=any?'':slider.value;syncBudget();};$('#view-toggle').onclick=()=>{viewList=!viewList;$('#results').classList.toggle('list-view',viewList);$('#view-toggle').setAttribute('aria-label',viewList?'Switch to grid view':'Switch to list view');$('#view-toggle').textContent=viewList?'⊞':'☷';};
 $('#hero-search').onsubmit=e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.currentTarget));setFilter({area:f.location,offer:f.offer,beds:f.beds});};
 $('#saved-open').onclick=toggleSaved;
+window.addEventListener('storage', event => {
+  if (event.key !== null && event.key !== 'phuket-living-saved') return;
+  favorites.clear();
+  for (const id of readFavorites()) favorites.add(id);
+  syncFavorites();
+  if (savedOnly && !currentProperty) search();
+});
 function modifiedClick(event) {return event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;}
-document.addEventListener('click',e=>{const fav=e.target.closest('[data-favorite]');if(fav){const id=fav.dataset.favorite;favorites.has(id)?favorites.delete(id):favorites.add(id);syncFavorites();if(savedOnly&&!currentProperty)search();return;}const p=e.target.closest('[data-property]');if(p&&!modifiedClick(e)){e.preventDefault();openProperty(p.dataset.property);return;}const s=e.target.closest('[data-share]');if(s){const p=cache.get(s.dataset.share);if(p)share(p);return;}const area=e.target.closest('[data-area]');if(area&&!modifiedClick(e)){e.preventDefault();if(area.closest('#phuket-map'))goToMapArea(area.dataset.area);else setFilter({area:area.dataset.area});}const close=e.target.closest('[data-close]');if(close)close.closest('dialog').close();});
+document.addEventListener('click',e=>{const fav=e.target.closest('[data-favorite]');if(fav){const id=fav.dataset.favorite;favorites.has(id)?favorites.delete(id):favorites.add(id);syncFavorites(true);if(savedOnly&&!currentProperty)search();return;}const p=e.target.closest('[data-property]');if(p&&!modifiedClick(e)){e.preventDefault();openProperty(p.dataset.property);return;}const s=e.target.closest('[data-share]');if(s){const p=cache.get(s.dataset.share);if(p)share(p);return;}const area=e.target.closest('[data-area]');if(area&&!modifiedClick(e)){e.preventDefault();setFilter({area:area.dataset.area});}const close=e.target.closest('[data-close]');if(close)close.closest('dialog').close();});
 $('#menu').onclick=()=>{const open=$('#navigation').classList.toggle('open');$('#menu').setAttribute('aria-expanded',String(open));$('#menu').textContent=open?'✕':'☰';};$('#navigation').onclick=()=>{$('#navigation').classList.remove('open');$('#menu').setAttribute('aria-expanded','false');$('#menu').textContent='☰';};window.addEventListener('scroll',()=>$('#header').classList.toggle('scrolled',scrollY>30),{passive:true});
 $('#photo-credits-open').onclick=()=>{let dialog=$('#photo-credits-dialog');if(!dialog){dialog=document.createElement('dialog');dialog.id='photo-credits-dialog';dialog.setAttribute('aria-labelledby','photo-credits-title');document.body.append(dialog);}dialog.innerHTML='<div class="dialog-heading"><h2 id="photo-credits-title">Photo credits</h2><button class="icon-btn" data-close aria-label="Close photo credits">✕</button></div><p>Area and collection images are credited below. Collection photos are illustrative. Images are resized and may be cropped for display. Report copyright concerns through our <a href="/terms#copyright">copyright contact</a>.</p>'+photoCredits.map(p=>`<p class="photo-credit"><a href="${esc(p.source)}" target="_blank" rel="noopener">${esc(p.key==='bang-tao'?'Bang Tao Beach (area guide)':p.key.replace(/-/g,' '))}</a> — ${esc(p.author)} · <a href="${esc(p.licenseUrl)}" target="_blank" rel="noopener">${esc(p.license)}</a></p>`).join('');dialog.showModal();};
-function propertyId(){return location.pathname.match(/^\/property\/([a-f0-9-]{36})\/?$/i)?.[1]||new URL(location.href).searchParams.get('property');}
-window.addEventListener('popstate',()=>{const id=propertyId();if(id)openProperty(id,{push:false});else{showHome();restoreFilters();search({persist:false});}});
+function propertyId(){return (location.pathname.match(/^\/property\/([a-f0-9-]{36})\/?$/i)?.[1]||new URL(location.href).searchParams.get('property'))?.toLowerCase();}
+window.addEventListener('popstate', () => {
+  clearTimeout(searchTimer);
+  openFilters(false);
+  const id = propertyId();
+  if (id) {
+    if (currentProperty?.id !== id) openProperty(id, {push:false});
+    return;
+  }
+  const fromDetail = $('#home-page').hidden;
+  showHome();
+  restoreFilters();
+  search({persist:false});
+  if (fromDetail && location.hash === '#explore') {
+    $('#explore').focus({preventScroll:true});
+    $('#explore').scrollIntoView({behavior:'instant'});
+  }
+});
 function bindContactForm(){const contact=$('#contact-form');contact.onsubmit=async e=>{e.preventDefault();const b=contact.querySelector('button'),note=contact.querySelector('.feedback');b.disabled=true;note.textContent='Sending your inquiry…';try{const data=new FormData(contact);data.set('kind','message');await api.sendForm(data);contact.reset();note.textContent='Your inquiry was sent.';}catch(error){note.textContent=error.message;}finally{b.disabled=false;}};}
-async function openAdmin(){const {setupAdmin}=await import('./admin.mjs');await setupAdmin({api,openProperty,onChange:async()=>{facets=await api.facets();populateFacets();restoreFilters();await Promise.all([search(),homeContent()]);}});}
-async function init(){syncFavorites();observe();bindContactForm();await api.restoreSession();if(/^\/studio\/?$/.test(location.pathname))await openAdmin();const initialId=propertyId();if(initialId&&!$('#server-content[data-unavailable]'))await openProperty(initialId,{push:false});try{facets=await api.facets();populateFacets();restoreFilters();await Promise.all([search({persist:false}),homeContent()]);if(location.hash==='#explore'&&!initialId)$('#explore').scrollIntoView();}catch{$('#results').innerHTML='<div class="empty"><h3>We’re having trouble connecting.</h3><p>Please refresh, or contact us directly on WhatsApp.</p><a class="btn" href="https://wa.me/66960122530">Contact Phuket Living <svg class="arrow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg></a></div>';$('#result-count').textContent='Connection unavailable';$('#featured-results').replaceChildren();}}
+async function openAdmin(){const {setupAdmin}=await import('./admin.mjs');await setupAdmin({api,openProperty,onChange:async()=>{cache.clear();facets=await api.facets();populateFacets();restoreFilters();await Promise.all([search(),homeContent()]);}});}
+async function init(){syncFavorites();observe();bindContactForm();await api.restoreSession();if(/^\/studio\/?$/.test(location.pathname))await openAdmin();const initialId=propertyId();if(initialId&&!$('#server-content[data-unavailable]'))await openProperty(initialId,{push:false});try{facets=await api.facets();populateFacets();restoreFilters();await Promise.all([search({persist:false}),homeContent()]);if(location.hash==='#explore'&&!initialId&&!currentProperty)$('#explore').scrollIntoView();}catch{$('#results').innerHTML='<div class="empty"><h3>We’re having trouble connecting.</h3><p>Please refresh, or contact us directly on WhatsApp.</p><a class="btn" href="https://wa.me/66960122530">Contact Phuket Living <svg class="arrow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg></a></div>';$('#result-count').textContent='Connection unavailable';$('#featured-results').replaceChildren();}}
 populateAreas();
 init();

@@ -21,7 +21,10 @@ export const property = async (db,id,admin=false) => decode(await db.prepare('SE
 export async function search(db,p) {
   const clauses = ["status='published'"], args = [];
   const add = (condition,...bound) => {clauses.push(condition);args.push(...bound);};
-  for (const [name,col] of [['offer','offer'],['type','property_type'],['period','price_period']]) if (p[name]) add(col+'=?',String(p[name]));
+  for (const [name,col] of [['offer','offer'],['period','price_period']]) if (p[name]) add(col+'=?',String(p[name]));
+  if (p.type === 'Condo or Apartment') add("property_type IN ('Condo','Apartment')");
+  else if (p.type) add('property_type=?',String(p.type));
+  if (p.beds === '0' || p.beds === 0) add("property_type NOT IN ('Land','Commercial')");
   if (p.min || p.max || ['price-asc','price-desc'].includes(p.sort)) add('price>=100');
   for (const [name,col] of [['min','price'],['max','price'],['beds','bedrooms'],['baths','bathrooms'],['size','size_sqm'],['land',"json_extract(details,'$.land_sqm')"],['guests',"json_extract(details,'$.max_guests')"]]) {
     if (p[name] === undefined || p[name] === null || p[name] === '' || !Number.isFinite(Number(p[name]))) continue;
@@ -41,7 +44,7 @@ export async function search(db,p) {
     add('location IN (SELECT value FROM json_each(?))',JSON.stringify(matching));
   }
   const term=String(p.q||'').trim().slice(0,100);
-  if (term) add('(instr(lower(title),lower(?)) OR instr(lower(location),lower(?)) OR instr(lower(description),lower(?)) OR id=?)',term,term,term,term);
+  if (term) add('(instr(lower(title),lower(?)) OR instr(lower(location),lower(?)) OR instr(lower(description),lower(?)) OR id=? COLLATE NOCASE)',term,term,term,term);
   const where=' FROM pl2_properties WHERE '+clauses.join(' AND ');
   const order=({'price-asc':'price ASC','price-desc':'price DESC'})[p.sort]||'created_at DESC';
   const limit=Math.max(1,Math.min(100,Number.parseInt(p.limit)||12)), page=Math.max(1,Math.min(100000,Number.parseInt(p.page)||1));

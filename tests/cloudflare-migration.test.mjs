@@ -264,3 +264,68 @@ test('an unavailable listing keeps its message and return link on a 404 page', a
   assert.match(html, /href="\/#explore">Explore properties<\/a>/);
   assert.match(html, /id="home-page" hidden/);
 });
+
+test('apartment collection includes both types, studio excludes land and exact filters still work', async () => {
+  const {send, env} = harness();
+  const api = createApi(send);
+  const sample = {title:'Test residence', location:'Bang Tao', offer:'rent', price_period:'month',
+    description:'Sample', price:22000, status:'published', bedrooms:1, bathrooms:1, features:[], image_paths:[]};
+  const id = randomUUID();
+  await api.create(id, {...sample,property_type:'Apartment'});
+  await api.create(randomUUID(), {...sample,property_type:'Condo',bedrooms:0});
+  await api.create(randomUUID(), {...sample,property_type:'Land',bedrooms:0,bathrooms:0});
+  await api.create(randomUUID(), {...sample,property_type:'Apartment',status:'pending'});
+  assert.equal((await api.search({type:'Condo or Apartment'})).count,2);
+  assert.equal((await api.search({type:'Condo'})).count,1);
+  assert.equal((await api.search({type:'Apartment'})).count,1);
+  assert.deepEqual((await api.search({beds:'0'})).rows.map(p=>p.property_type),['Condo']);
+  assert.equal((await api.search({beds:0,type:'Land'})).count,0);
+  assert.equal((await api.search({q:id.toUpperCase()})).rows[0].id,id);
+  const worker = makeWorker({'/index.html':readFileSync(new URL('../index.html',import.meta.url),'utf8')});
+  const response = await worker.fetch(new Request('https://stage.invalid/property/'+id.toUpperCase()),env);
+  assert.equal(response.status,200);
+  assert.match(await response.text(), /1 bedroom · 1 bathroom<\/p>/);
+});
+
+test('saved results stay scoped to the selected IDs, including an empty list', async () => {
+  const api = createApi(harness().send);
+  const id=randomUUID();
+  const sample={title:'Sample',location:'Kata',description:'Test',offer:'rent',property_type:'Condo',
+    price_period:'month',status:'published',price:45000,bedrooms:1,bathrooms:1,features:[],image_paths:[]};
+  await api.create(id,sample);
+  await api.create(randomUUID(),sample);
+  assert.equal((await api.search({ids:[]})).count,0);
+  assert.deepEqual((await api.search({ids:[id]})).rows.map(p=>p.id),[id]);
+  await api.saveContact(id,{phone:'0123456789'});
+  await api.saveContact(id,{name:'',email:'',phone:''});
+  assert.equal((await api.contacts(id)).phone,null);
+});
+
+test('unexpected success pages do not count as sent inquiries or saved admin edits', async () => {
+  const html = createApi(async()=>new Response('<html>Sign in</html>'));
+  await assert.rejects(html.sendForm(new FormData()),/unexpected response/);
+  const empty = createApi(async()=>Response.json({}));
+  await assert.rejects(empty.sendForm(new FormData()),/could not be confirmed/);
+  const expired = createApi(async()=>new Response('Sign in',{status:401}));
+  await assert.rejects(expired.saveContact(randomUUID(),{name:'Sample'}),/expired/);
+});
+
+test('room labels, land cards and corrupted local favorites', async () => {
+  const {roomLabels} = await import('../cloudflare/listing.mjs');
+  assert.deepEqual(roomLabels({property_type:'Land',bedrooms:0,bathrooms:0}),[]);
+  assert.deepEqual(roomLabels({property_type:'Condo',bedrooms:0,bathrooms:1}),['Studio','1 bathroom']);
+  assert.deepEqual(roomLabels({property_type:'House',bedrooms:2,bathrooms:1}),['2 bedrooms','1 bathroom']);
+  const {readFavorites} = await import('../ui.mjs');
+  const id=randomUUID();
+  const original = Object.getOwnPropertyDescriptor(globalThis,'localStorage');
+  try {
+    let value = '{}';
+    Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{getItem:()=>value}});
+    assert.deepEqual(readFavorites(),[]);
+    value=JSON.stringify([null,123,'bad',id.toUpperCase()]);
+    assert.deepEqual(readFavorites(),[id]);
+  } finally {
+    if (original) Object.defineProperty(globalThis,'localStorage',original);
+    else delete globalThis.localStorage;
+  }
+});

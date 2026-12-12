@@ -1,4 +1,20 @@
 import {validVideoPath} from '../video.mjs';
+// Zero bedrooms is a studio layout only for residential properties.
+export function roomFacts(p) {
+  const nonResidential = ['Land', 'Commercial'].includes(p.property_type);
+  const facts = [];
+  for (const [key, label] of [['bedrooms', 'bedroom'], ['bathrooms', 'bathroom']]) {
+    const count = Number(p[key]);
+    if (!Number.isInteger(count) || count < 0 || (nonResidential && !count)) continue;
+    if (key === 'bedrooms' && count === 0) facts.push(['Studio', 'layout']);
+    else facts.push([count, count === 1 ? label : label + 's']);
+  }
+  return facts;
+}
+
+export const roomLabels = p => roomFacts(p).map(([value, label]) =>
+  label === 'layout' ? value : value + ' ' + label);
+
 export function validate(p,id){
   const row={};for(const [field,max] of [['title',120],['location',100],['description',5000]]){row[field]=String(p[field]||'').trim();if(!row[field]||row[field].length>max)throw Error(`Please check ${field}. Maximum ${max} characters.`);}
   for(const [key,allowed] of Object.entries({offer:['rent','sale'],property_type:['Condo','Villa','House','Apartment','Land','Commercial'],price_period:['month','day','total'],status:['pending','published','rejected']})){if(!allowed.includes(p[key]))throw Error('Please check '+key);row[key]=p[key];}
