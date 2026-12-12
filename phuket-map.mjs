@@ -19,6 +19,13 @@ const landmarks = [
   ['Bangla Road', 98.296771, 7.893597, 'Patong'],
   ['Wat Chalong', 98.3371, 7.8463, 'Chalong'],
   ['Chalong Bay', 98.36659, 7.82139, 'Chalong'],
+  ['Bang Pae Waterfall', 98.39041, 8.03823, 'Pa Klok'],
+  ['Big Buddha', 98.31285, 7.82760, 'Chalong'],
+  ['Boat Avenue', 98.30541, 7.99333, 'Cherngtalay'],
+  ['Heroines Monument', 98.3639, 7.9810, 'Thalang'],
+  ['Karon Viewpoint', 98.30215, 7.79732, 'Karon'],
+  ['Promthep Cape', 98.3056, 7.762, 'Rawai'],
+  ['Sarasin Bridge', 98.29803, 8.20152, 'Mai Khao'],
 ];
 
 const initialYaw = -.16;
@@ -51,6 +58,7 @@ function makePin(pins, name, lon, lat, area = name) {
   url.hash = 'explore';
   link.className = 'island-pin';
   link.href = url;
+  link.draggable = false;
   link.dataset.area = area;
   if (area !== name) link.classList.add('landmark-pin');
   link.setAttribute('aria-label', area === name ? 'View properties in ' + area : name + ' — view properties in ' + area);
@@ -62,42 +70,65 @@ function makePin(pins, name, lon, lat, area = name) {
 
   const u = (lon - bounds.west) / (bounds.east - bounds.west);
   const v = (bounds.north - lat) / (bounds.north - bounds.south);
-  return {link, u, v, landmark: area !== name};
+  return {link, name, u, v, landmark: area !== name};
 }
 
-function placePins(pins, view, zoom) {
+function placePins(pins, view, zoom, active) {
   const occupied = [];
-  for (const pin of pins) {
+  const ordered = active ? [active, ...pins.filter(pin => pin !== active)] : pins;
+  const shifts = zoom < 2 ? [0, -18, 18, -32, 32] : [0, -14, 14];
+  for (const pin of ordered) {
+    const link = pin.link;
     if (pin.landmark && zoom < 3) {
-      pin.link.hidden = true;
+      link.hidden = true;
       continue;
     }
     const [x, y] = project(view, pin.u, pin.v, pin.height);
+    if (x < 5 || x > view.width - 5 || y < 5 || y > view.height - 5) {
+      link.hidden = true;
+      continue;
+    }
     const offset = x - view.width / 2;
-    // Set the names out over the sea in the overview. At higher zoom,
-    // bring them back in beside their dots so they stay on the map.
     const ideal = Math.min(view.scale * .16, view.scale * .225 - Math.abs(offset));
     const gap = Math.max(12, ideal * Math.max(0, 2 - zoom) / zoom);
     const preferred = offset < 0 ? -1 : 1;
     let placed = false;
-    for (const side of [preferred, -preferred]) {
-      const room = side < 0 ? x : view.width - x;
-      const line = Math.min(gap, room - pin.width - 5);
-      if (line < 8) continue;
-      const end = x + side * (pin.width + line);
-      const box = {left: Math.min(x, end) - 4, right: Math.max(x, end) + 4, top: y - 18, bottom: y + 18};
-      if (box.left < 0 || box.right > view.width || box.top < 54 || box.bottom > view.height - 60) continue;
-      if (occupied.some(other => box.left < other.right && box.right > other.left &&
-          box.top < other.bottom && box.bottom > other.top)) continue;
-      pin.link.dataset.side = side < 0 ? 'left' : 'right';
-      pin.link.style.setProperty('--leader', line + 'px');
-      pin.link.style.transform = `translate(${Math.min(x, end)}px, ${y - 18}px)`;
-      occupied.push(box);
-      placed = true;
-      break;
+    candidates: for (const shift of shifts) {
+      for (const side of [preferred, -preferred]) {
+        const room = side < 0 ? x : view.width - x;
+        const line = Math.min(Math.max(gap, Math.abs(shift)), room - pin.width - 6);
+        if (line < 8 || Math.abs(shift) > line * 1.6) continue;
+        const end = x + side * (pin.width + line);
+        const left = Math.min(x, end);
+        const box = {left:left - 4, right:Math.max(x, end) + 4,
+          top:Math.min(y - 4, y + shift - 18), bottom:Math.max(y + 4, y + shift + 18)};
+        if (box.top < 55 || box.bottom > view.height - 60 ||
+            (view.width < 410 && box.right > view.width - 108 && box.bottom > view.height - 88)) continue;
+        if (occupied.some(other => box.left < other.right && box.right > other.left &&
+            box.top < other.bottom && box.bottom > other.top)) continue;
+        const direction = side < 0 ? 'left' : 'right';
+        if (link.dataset.side !== direction) link.dataset.side = direction;
+        const style = link.style;
+        style.setProperty('--leader', line + 'px');
+        style.setProperty('--length', Math.hypot(line, shift) + 'px');
+        style.setProperty('--angle', Math.atan2(shift * side, line) + 'rad');
+        style.setProperty('--rise', -shift + 'px');
+        style.transform = 'translate(' + left + 'px,' + (y + shift - 18) + 'px)';
+        occupied.push(box);
+        placed = true;
+        break candidates;
+      }
     }
-    pin.link.hidden = !placed;
+    if (link.hidden === placed) link.hidden = !placed;
   }
+}
+
+// The cropped raster spans approximately 57 km from north to south.
+// Orthographic projection preserves distances along the horizontal axis.
+function scaleBar(scale) {
+  const pxPerKm = scale / 57;
+  const km = [20, 10, 5, 2, 1, .5, .2, .1].find(d => d * pxPerKm <= 84) ?? .05;
+  return {width: km * pxPerKm, text: km < 1 ? km * 1000 + ' m' : km + ' km'};
 }
 
 export async function mountPhuketMap(stage, images) {
@@ -114,6 +145,11 @@ export async function mountPhuketMap(stage, images) {
   const zoomLevel = stage.querySelector('#island-zoom-level');
   const zoomOut = controls.querySelector('[data-map-action="zoom-out"]');
   const zoomIn = controls.querySelector('[data-map-action="zoom-in"]');
+  // An already-open page can lazy-load this module after a deployment.
+  const expand = stage.querySelector('.island-expand') ?? document.createElement('button');
+  const dialog = document.querySelector('.island-full') ?? document.createElement('dialog');
+  const scaleLabel = stage.querySelector('.island-scale') ?? document.createElement('span');
+  const tilt = controls.querySelector('[data-map-action="tilt"]') ?? document.createElement('button');
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
   for (const area of locations.map(([name]) => name).sort((a, b) => a.localeCompare(b, 'en'))) {
@@ -126,17 +162,48 @@ export async function mountPhuketMap(stage, images) {
   const landmarkChoice = document.querySelector('#island-landmark');
   for (const [name] of landmarks) landmarkChoice.add(new Option(name, name));
   landmarkChoice.hidden = false;
-  landmarkChoice.addEventListener('change', () => {
-    const pin = landmarkPins[landmarkChoice.selectedIndex - 1];
+  let active = null;
+  let flight = 0;
+  function stopFlight() {
+    if (flight) cancelAnimationFrame(flight);
+    flight = 0;
+  }
+  function highlight(pin) {
+    active?.link.removeAttribute('data-focus');
+    active = pin;
+    active?.link.setAttribute('data-focus', '');
+  }
+  function visit(pin) {
     if (!pin) return;
-    zoom = 6;
-    centerX = (pin.u - .5) * mapWidth;
-    centerZ = pin.v - .5;
-    markers.splice(markers.indexOf(pin), 1);
-    markers.unshift(pin);
-    pins.hidden = false;
-    labels.setAttribute('aria-pressed', 'true');
-    resize();
+    stopFlight();
+    highlight(pin);
+    areaChoice.value = pin.link.dataset.area;
+    if (pins.hidden) {
+      pins.hidden = false;
+      labels.setAttribute('aria-pressed', 'true');
+      resize();
+    }
+    const from = {x:centerX, z:centerZ, zoom};
+    const start = performance.now();
+    const target = pin.landmark ? 6 : 4;
+    function move(now) {
+      const t = reducedMotion.matches ? 1 : Math.min(1, Math.max(0, (now - start) / 460));
+      const ease = t * t * (3 - 2 * t);
+      centerX = from.x + ((pin.u - .5) * mapWidth - from.x) * ease;
+      centerZ = from.z + (pin.v - .5 - from.z) * ease;
+      zoom = from.zoom + (target - from.zoom) * ease;
+      updateCamera();
+      flight = t < 1 ? requestAnimationFrame(move) : 0;
+    }
+    if (reducedMotion.matches) move(start);
+    else flight = requestAnimationFrame(move);
+  }
+  areaChoice.addEventListener('change', () => {
+    if (areaChoice.value) visit(markers.find(pin => !pin.landmark && pin.name === areaChoice.value));
+    else reset();
+  });
+  landmarkChoice.addEventListener('change', () => {
+    visit(landmarkPins[landmarkChoice.selectedIndex - 1]);
     landmarkChoice.selectedIndex = 0;
   });
   let yaw = initialYaw;
@@ -158,6 +225,7 @@ export async function mountPhuketMap(stage, images) {
     yaw = 0;
     pitch = Math.PI / 2;
     stage.dataset.flat = '';
+    compass.disabled = true;
     const replacement = canvas.cloneNode();
     replacement.removeAttribute('data-interactive');
     canvas.replaceWith(replacement);
@@ -190,18 +258,72 @@ export async function mountPhuketMap(stage, images) {
   });
   document.querySelector('#island-touch-help').hidden = false;
   compass.hidden = false;
+  scaleLabel.hidden = false;
+  expand.hidden = typeof dialog?.showModal !== 'function';
+  const spacer = document.createElement('div');
+  spacer.setAttribute('aria-hidden', 'true');
+  function restoreStage() {
+    if (stage.parentNode !== dialog) return;
+    spacer.replaceWith(stage);
+    expand.title = 'Full screen';
+    expand.setAttribute('aria-label', expand.title);
+    resize();
+  }
+  function collapse() {
+    if (!dialog.open) return;
+    dialog.close();
+    restoreStage();
+  }
+  expand.addEventListener('click', () => {
+    if (dialog.open) {
+      collapse();
+      expand.focus({preventScroll:true});
+      return;
+    }
+    spacer.style.height = stage.clientHeight + 'px';
+    stage.before(spacer);
+    dialog.append(stage);
+    expand.title = 'Exit full screen';
+    expand.setAttribute('aria-label', expand.title);
+    dialog.showModal();
+    expand.focus({preventScroll:true});
+    resize();
+  });
+  dialog.addEventListener('close', () => {
+    if (!dialog.open && stage.parentNode === dialog) {
+      restoreStage();
+      expand.focus({preventScroll:true});
+    }
+  });
+  window.addEventListener('popstate', collapse);
   const view = () => {
     const {width, height} = viewport;
-    const scale = Math.min(width * 1.17, height * .83 / Math.sin(pitch)) * zoom;
+    // Fit the rotated island on portrait phones, including east/west views.
+    const across = .46 * Math.abs(Math.cos(yaw)) + .91 * Math.abs(Math.sin(yaw));
+    const fit = Math.min(1.65, .94 / across);
+    const scale = Math.min(width * fit, height * .83 / Math.sin(pitch)) * zoom;
     return {width, height, scale, centerX, centerZ, cosYaw:Math.cos(yaw), sinYaw:Math.sin(yaw),
       cosPitch:Math.cos(pitch), sinPitch:Math.sin(pitch)};
   };
 
   function updateCamera() {
     if (!viewport?.width || !viewport.height) return;
-    if (!pins.hidden) placePins(markers, view(), zoom);
-    compass.firstElementChild.style.transform = `rotate(${-yaw}rad)`;
-    zoomLevel.textContent = `${Number(zoom.toFixed(1))}×`;
+    const camera = view();
+    if (zoom === 1 && !flight && active) highlight(null);
+    if (!pins.hidden) placePins(markers, camera, zoom, active);
+    const north = Math.atan2(camera.sinYaw, camera.cosYaw * camera.sinPitch);
+    compass.firstElementChild.style.transform = 'rotate(' + north + 'rad)';
+    const bar = scaleBar(camera.scale);
+    scaleLabel.style.width = bar.width + 'px';
+    if (scaleLabel.textContent !== bar.text) scaleLabel.textContent = bar.text;
+    const mode = pitch === Math.PI / 2 ? '3D' : '2D';
+    if (tilt.textContent !== mode) {
+      tilt.textContent = mode;
+      tilt.title = mode === '2D' ? 'Switch to overhead view' : 'Switch to 3D view';
+      tilt.setAttribute('aria-label', tilt.title);
+    }
+    const level = Number(zoom.toFixed(1)) + '×';
+    if (zoomLevel.textContent !== level) zoomLevel.textContent = level;
     zoomOut.disabled = zoom === 1;
     zoomIn.disabled = zoom === maxZoom;
     stage.toggleAttribute('data-zoomed', zoom > 1);
@@ -222,6 +344,7 @@ export async function mountPhuketMap(stage, images) {
   }
 
   function reposition(zoomFactor, ground, x, y) {
+    stopFlight();
     zoom = Math.min(maxZoom, Math.max(1, zoomFactor));
     const offset = groundOffset(view(), x, y);
     // Keep the island and its surroundings within reach at every zoom level.
@@ -242,8 +365,12 @@ export async function mountPhuketMap(stage, images) {
     if (!width || !height) return;
     viewport = {width, height};
     const density = Math.min(devicePixelRatio || 1, 2, 1800 / width, Math.sqrt(1800000 / (width * height)));
-    canvas.width = Math.round(width * density);
-    canvas.height = Math.round(height * density);
+    stage.toggleAttribute('data-narrow', width < 410);
+    stage.style.setProperty('--pin-limit', Math.max(68, width / 2 - 20) + 'px');
+    stage.toggleAttribute('data-compact', width < 308);
+    const w = Math.round(width * density), h = Math.round(height * density);
+    if (canvas.width !== w) canvas.width = w;
+    if (canvas.height !== h) canvas.height = h;
     if (!pins.hidden) {
       for (const marker of markers) marker.link.hidden = false;
       for (const marker of markers) marker.width = marker.link.firstElementChild.getBoundingClientRect().width;
@@ -266,7 +393,7 @@ export async function mountPhuketMap(stage, images) {
   function animate(now) {
     frame = 0;
     if (!isPlaying()) return;
-    if (now - lastFrame >= 32) render(now);
+    if (!flight && !cameraFrame && now - lastFrame >= 32) render(now);
     frame = requestAnimationFrame(animate);
   }
   function updateAnimation() {
@@ -276,21 +403,42 @@ export async function mountPhuketMap(stage, images) {
     if (isPlaying()) frame = requestAnimationFrame(animate);
   }
 
-  controls.addEventListener('click', event => {
-    if (!viewport) return;
-    const action = event.target.closest('button')?.dataset.mapAction;
-    if (action === 'rotate-left') yaw -= .36;
-    if (action === 'rotate-right') yaw += .36;
-    if (action === 'zoom-in') zoomAt(zoomStep);
-    if (action === 'zoom-out') zoomAt(1 / zoomStep);
-    if (action === 'reset') {
-      yaw = is3D ? initialYaw : 0;
-      pitch = is3D ? initialPitch : Math.PI / 2;
-      zoom = 1;
-      centerX = 0;
-      centerZ = 0;
-    }
+  function reset() {
+    stopFlight();
+    highlight(null);
+    areaChoice.selectedIndex = 0;
+    yaw = is3D ? initialYaw : 0;
+    pitch = is3D ? initialPitch : Math.PI / 2;
+    zoom = 1;
+    centerX = centerZ = 0;
     requestCameraUpdate();
+  }
+  function action(name) {
+    if (!viewport) return;
+    stopFlight();
+    if (name === 'rotate-left' && is3D) yaw -= .36;
+    if (name === 'rotate-right' && is3D) yaw += .36;
+    if (name === 'tilt' && is3D) pitch = pitch === Math.PI / 2 ? initialPitch : Math.PI / 2;
+    if (name === 'zoom-in') zoomAt(zoomStep);
+    if (name === 'zoom-out') zoomAt(1 / zoomStep);
+    if (name === 'reset') reset();
+    if (name === 'north') yaw = 0;
+    requestCameraUpdate();
+  }
+  compass.addEventListener('click', () => action('north'));
+  controls.addEventListener('click', event => action(event.target.closest('button')?.dataset.mapAction));
+  stage.addEventListener('keydown', event => {
+    if (event.altKey || event.metaKey || event.ctrlKey || !viewport) return;
+    const shortcut = {'+':'zoom-in', '=':'zoom-in', '-':'zoom-out', '0':'reset', n:'north', t:'tilt'};
+    const arrow = {ArrowLeft:[-1,0], ArrowRight:[1,0], ArrowUp:[0,-1], ArrowDown:[0,1]}[event.key];
+    if (arrow && zoom > 1) {
+      const x = viewport.width / 2, y = viewport.height / 2;
+      reposition(zoom, groundAt(x + arrow[0] * 55, y + arrow[1] * 55), x, y);
+    } else if (arrow && arrow[0] && is3D) {
+      action(arrow[0] < 0 ? 'rotate-left' : 'rotate-right');
+    } else if (Object.hasOwn(shortcut, event.key)) action(shortcut[event.key]);
+    else return;
+    event.preventDefault();
   });
 
   const pointers = new Map();
@@ -306,6 +454,7 @@ export async function mountPhuketMap(stage, images) {
     const [first, second] = pointers.values();
     if (!second) return {...first, distance:0};
     return {x:(first.x + second.x) / 2, y:(first.y + second.y) / 2,
+      angle:Math.atan2(second.y - first.y, second.x - first.x),
       distance:Math.hypot(first.x - second.x, first.y - second.y)};
   }
 
@@ -321,6 +470,7 @@ export async function mountPhuketMap(stage, images) {
   stage.addEventListener('pointerdown', event => {
     if (!viewport || event.button !== 0 || pointers.size >= 2 ||
         event.target.closest('button, .island-controls')) return;
+    stopFlight();
     if (!pointers.size) suppressPinClick = false;
     pointers.set(event.pointerId, localPoint(event));
     beginGesture();
@@ -335,6 +485,10 @@ export async function mountPhuketMap(stage, images) {
     pointers.set(event.pointerId, localPoint(event));
     const point = gestureCenter();
     if (pointers.size === 2) {
+      if (is3D && gesture.distance > 12 && point.distance > 12) {
+        const angle = point.angle - gesture.angle;
+        yaw = gesture.yaw + Math.atan2(Math.sin(angle), Math.cos(angle));
+      }
       reposition(gesture.zoom * point.distance / Math.max(1, gesture.distance),
         gesture.ground, point.x, point.y);
       return;
@@ -351,7 +505,9 @@ export async function mountPhuketMap(stage, images) {
       reposition(gesture.zoom, gesture.ground, point.x, point.y);
     } else if (is3D) {
       yaw = gesture.yaw + dx * .008;
-      pitch = Math.max(.63, Math.min(1.35, gesture.pitch + dy * .006));
+      if (gesture.pitch !== Math.PI / 2) {
+        pitch = Math.max(.63, Math.min(1.35, gesture.pitch + dy * .006));
+      }
       requestCameraUpdate();
     }
   });
@@ -362,6 +518,13 @@ export async function mountPhuketMap(stage, images) {
 
   stage.addEventListener('pointerup', finishPointer);
   stage.addEventListener('pointercancel', finishPointer);
+  stage.addEventListener('lostpointercapture', event => {
+    if (event.target === stage) finishPointer(event);
+  });
+  window.addEventListener('blur', () => {
+    pointers.clear();
+    gesture = null;
+  });
   stage.addEventListener('pointerleave', event => {
     if (!stage.hasPointerCapture(event.pointerId)) finishPointer(event);
   });
@@ -369,10 +532,12 @@ export async function mountPhuketMap(stage, images) {
     if (suppressPinClick && event.detail && event.target.closest('.island-pin')) {
       event.preventDefault();
       event.stopPropagation();
+    } else if (event.target.closest('.island-pin') && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+      collapse();
     }
   });
   stage.addEventListener('wheel', event => {
-    if (!event.ctrlKey || !viewport) return;
+    if ((!event.ctrlKey && !dialog.open) || !viewport) return;
     event.preventDefault();
     const {x, y} = localPoint(event);
     const pixels = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 100 : 1);
@@ -393,7 +558,9 @@ export async function mountPhuketMap(stage, images) {
   lightChoice.addEventListener('change', updateAnimation);
   reducedMotion.addEventListener('change', updateAnimation);
   document.addEventListener('visibilitychange', updateAnimation);
-  new ResizeObserver(resize).observe(stage);
+  document.fonts?.ready.then(resize);
+  if (typeof ResizeObserver === 'function') new ResizeObserver(resize).observe(stage);
+  else window.addEventListener('resize', resize);
   new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting;
     updateAnimation();

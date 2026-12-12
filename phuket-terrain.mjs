@@ -23,7 +23,14 @@ export async function loadTerrain(images) {
     img.src = '/phuket-terrain.png';
     surface.src = '/phuket-surface.webp';
   }
-  const [, detailed] = await Promise.all([img.decode(), surface.decode().then(() => surface, () => null)]);
+  const [heightImage, detailed] = await Promise.all([
+    img.decode().then(() => img, () => null),
+    surface.decode().then(() => surface, () => null),
+  ]);
+  if (!heightImage) {
+    if (detailed) return {surface:detailed, pixels:null, heightAt:() => 0};
+    throw new Error('Terrain and surface images unavailable');
+  }
 
   const raster = document.createElement('canvas');
   raster.width = img.naturalWidth;
@@ -32,11 +39,19 @@ export async function loadTerrain(images) {
   context.drawImage(img, 0, 0);
   const pixels = context.getImageData(0, 0, raster.width, raster.height);
 
-  function heightAt(u, v) {
-    const x = Math.min(raster.width - 1, Math.max(0, Math.floor(u * raster.width)));
-    const y = Math.min(raster.height - 1, Math.max(0, Math.floor(v * raster.height)));
+  function sample(x, y) {
     const offset = (y * raster.width + x) * 4;
     return (pixels.data[offset] * 256 + pixels.data[offset + 1]) / 10;
+  }
+  // Match LINEAR sampling at texel centres, including clamped border pixels.
+  function heightAt(u, v) {
+    const x = Math.min(raster.width - 1, Math.max(0, u * raster.width - .5));
+    const y = Math.min(raster.height - 1, Math.max(0, v * raster.height - .5));
+    const x0 = Math.floor(x), y0 = Math.floor(y);
+    const x1 = Math.min(x0 + 1, raster.width - 1), y1 = Math.min(y0 + 1, raster.height - 1);
+    const a = sample(x0,y0) * (1 - (x-x0)) + sample(x1,y0) * (x-x0);
+    const b = sample(x0,y1) * (1 - (x-x0)) + sample(x1,y1) * (x-x0);
+    return a + (b - a) * (y-y0);
   }
 
   return {pixels, heightAt, surface: detailed ?? reliefMap(pixels, heightAt)};
@@ -98,8 +113,10 @@ vec3 hills(vec3 base, float dusk, vec2 p, float fine) {
   vec2 stepUV = 1.15 / vec2(textureSize(uTerrain, 0));
   vec2 dx = vec2(stepUV.x, 0.);
   vec2 dz = vec2(0., stepUV.y);
-  float east = elevation(vUV + dx) - elevation(vUV - dx);
-  float south = elevation(vUV + dz) - elevation(vUV - dz);
+  float eastHeight = elevation(vUV + dx), westHeight = elevation(vUV - dx);
+  float southHeight = elevation(vUV + dz), northHeight = elevation(vUV - dz);
+  float east = eastHeight - westHeight;
+  float south = southHeight - northHeight;
   vec3 normal = normalize(vec3(-east * .034, 1., -south * .034));
   float direct = max(0., dot(normal, uSun));
   float meters = elevation(vUV);
@@ -116,6 +133,17 @@ vec3 hills(vec3 base, float dusk, vec2 p, float fine) {
   float canopy = field(p * 18.7, vec2(18.7)).g;
   color *= 1. + (canopy - .5) * .26 + (fine - .5) * .23;
   color += vec3(.12,.19,.23) * (1. - direct) * (.22 + .45 * dusk);
+  // Shade the hollows using the same elevation samples as the ridge normals.
+  float curvature = 4. * meters - (westHeight + eastHeight + northHeight + southHeight);
+  color *= 1. + .105 * clamp(curvature / 32., -1., 1.);
+  // The overhead view reveals 50 m index contours where pixels can resolve them.
+  if (uView.z < .01) {
+    vec2 slopeMeters = vec2(east, south) / (2. * stepUV * vec2(.74, 1.));
+    float span = max(.25, length(vec2(dot(slopeMeters, gradX), dot(slopeMeters, gradY))));
+    float band = abs(fract(meters / 50. + .5) - .5) * 50.;
+    float contour = (1. - smoothstep(.18, 1.1, band / span)) * (1. - smoothstep(8., 20., span));
+    color = mix(color, vec3(.98,.93,.70), .44 * contour * smoothstep(18., 42., meters));
+  }
   vec3 highlight = max(vec3(0.), color - .74);
   return color - highlight * .55;
 }
@@ -149,6 +177,13 @@ vec3 ocean(vec3 base, float dusk, vec2 p, float fine) {
   float shallow = smoothstep(.28, .62, base.g);
   float crest = smoothstep(.50, .78, slope) * (.36 + .64 * smoothstep(-.25, .30, chop.x));
   water = mix(water, vec3(.69, .89, .87), shallow * crest * .36);
+  // Use the shallow-water colour ramp as a shoreline distance proxy.
+  // Break up the advancing foam with the same wind field as the open water.
+  float shoal = smoothstep(.42, .79, base.g);
+  float breaker = sin(shoal * 16. - uTime * 1.65 + 2.4 * swell.x + wave.y);
+  float foam = smoothstep(.57, .99, breaker) * (.52 + .43 * chop.y);
+  foam *= shoal * (1. - smoothstep(.00045, .00165, footprint));
+  water = mix(water, vec3(.88,.98,.94), foam * (.72 - .22 * dusk));
   water += vec3(.63,.89,1.) * sparkle * (.11 + .24 * (1. - dusk) * reflection);
   water += dusk * vec3(1.,.55,.25) *
     (.24 * reflection + .22 * path + (.46 * reflection + .88 * path) * sparkle + reflection * facets * .57);
@@ -213,6 +248,7 @@ function terrainMesh() {
 }
 
 export function makeTerrainRenderer(canvas, {pixels, surface}) {
+  if (!pixels) throw new Error('Elevation image unavailable');
   const gl = canvas.getContext('webgl2', {antialias:false, alpha:false, powerPreference:'low-power'});
   if (!gl) throw new Error('WebGL 2 is unavailable');
 
@@ -264,6 +300,12 @@ export function makeTerrainRenderer(canvas, {pixels, surface}) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, surface);
   gl.generateMipmap(gl.TEXTURE_2D);
+  // Preserve fine land cover at oblique angles on supported devices.
+  const anisotropy = gl.getExtension('EXT_texture_filter_anisotropic');
+  if (anisotropy) {
+    const max = gl.getParameter(anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT);
+    gl.texParameterf(gl.TEXTURE_2D, anisotropy.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(2, max));
+  }
   gl.uniform1i(uniforms.uSurface, 1);
 
   const noise = new Uint8Array(256 * 256 * 2);
