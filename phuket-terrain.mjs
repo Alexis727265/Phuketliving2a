@@ -16,11 +16,13 @@ export function project(view, u, v, elevation = 0) {
   ];
 }
 
-export async function loadTerrain() {
-  const img = new Image();
-  img.src = '/phuket-terrain.png';
-  const surface = new Image();
-  surface.src = '/phuket-surface.webp';
+export async function loadTerrain(images) {
+  const img = images?.elevation ?? new Image();
+  const surface = images?.surface ?? new Image();
+  if (!images) {
+    img.src = '/phuket-terrain.png';
+    surface.src = '/phuket-surface.webp';
+  }
   const [, detailed] = await Promise.all([img.decode(), surface.decode().then(() => surface, () => null)]);
 
   const raster = document.createElement('canvas');

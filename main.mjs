@@ -126,10 +126,21 @@ mapAreaForm.onsubmit = event => {
 };
 
 const mapStage = $('#island-stage');
+let mapLoading = false;
 function loadMap() {
-  import('./phuket-map.mjs').then(({mountPhuketMap}) => mountPhuketMap(mapStage))
+  if (mapLoading) return;
+  mapLoading = true;
+
+  // Begin fetching both textures while the browser loads the map modules.
+  const elevation = new Image();
+  const surface = new Image();
+  elevation.src = '/phuket-terrain.png';
+  surface.src = '/phuket-surface.webp';
+  Promise.all([import('./phuket-map.mjs'), import('./phuket-terrain.mjs')])
+    .then(([{mountPhuketMap}]) => mountPhuketMap(mapStage, {elevation, surface}))
     .catch(() => { $('#island-map-status').textContent = 'Map unavailable. Browse all Phuket areas below.'; });
 }
+for (const link of $$('a[href="/#phuket-map"]')) link.addEventListener('click', loadMap);
 if ('IntersectionObserver' in window) {
   const mapObserver = new IntersectionObserver(([entry]) => {
     if (!entry.isIntersecting) return;

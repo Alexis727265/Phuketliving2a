@@ -100,7 +100,7 @@ function placePins(pins, view, zoom) {
   }
 }
 
-export async function mountPhuketMap(stage) {
+export async function mountPhuketMap(stage, images) {
   let canvas = stage.querySelector('canvas');
   const pins = document.querySelector('#island-pins');
   const light = document.querySelector('#island-light');
@@ -120,7 +120,7 @@ export async function mountPhuketMap(stage) {
     areaChoice.add(new Option(area, area));
   }
   areaForm.hidden = false;
-  const terrain = await loadTerrain();
+  const terrain = await loadTerrain(images);
   const landmarkPins = landmarks.map(point => makePin(pins, ...point));
   const markers = [...locations.map(point => makePin(pins, ...point)), ...landmarkPins];
   const landmarkChoice = document.querySelector('#island-landmark');
