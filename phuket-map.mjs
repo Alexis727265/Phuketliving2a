@@ -1,4 +1,4 @@
-import {bounds, loadTerrain, makeFlatRenderer, makeTerrainRenderer, mapWidth, project} from './phuket-terrain.mjs';
+import {bounds, loadTerrain, makeFlatRenderer, prepareTerrainRenderer, mapWidth, project} from './phuket-terrain.mjs?v=2';
 
 // These markers represent approximate neighborhood centers, not listing locations.
 const locations = [
@@ -161,7 +161,13 @@ export async function mountPhuketMap(stage, images) {
     areaChoice.add(new Option(area, area));
   }
   areaForm.hidden = false;
-  const terrain = await loadTerrain(images);
+  let finishRenderer;
+  try {
+    finishRenderer = prepareTerrainRenderer(canvas);
+  } catch {
+    // A device without WebGL uses the existing flat map.
+  }
+  const terrain = await loadTerrain(await images);
   const landmarkPins = landmarks.map(point => makePin(pins, ...point));
   const markers = [...locations.map(point => makePin(pins, ...point)), ...landmarkPins];
   const landmarkChoice = document.querySelector('#island-landmark');
@@ -250,7 +256,7 @@ export async function mountPhuketMap(stage, images) {
   }
 
   try {
-    draw = makeTerrainRenderer(canvas, terrain);
+    draw = finishRenderer(terrain);
     light.hidden = false;
     canvas.dataset.interactive = '';
     status.textContent = '';
@@ -376,15 +382,16 @@ export async function mountPhuketMap(stage, images) {
     reposition(zoom * factor, groundAt(x, y), x, y);
   }
 
-  function resize() {
+  function resize(force = false) {
     const {clientWidth:width, clientHeight:height} = stage;
     if (!width || !height) return;
-    viewport = {width, height};
     const density = Math.min(devicePixelRatio || 1, 2, 1800 / width, Math.sqrt(1800000 / (width * height)));
+    const w = Math.round(width * density), h = Math.round(height * density);
+    if (!force && viewport?.width === width && viewport.height === height && canvas.width === w && canvas.height === h) return;
+    viewport = {width, height};
     stage.toggleAttribute('data-narrow', width < 410);
     stage.style.setProperty('--pin-limit', Math.max(68, width / 2 - 20) + 'px');
     stage.toggleAttribute('data-compact', width < 308);
-    const w = Math.round(width * density), h = Math.round(height * density);
     if (canvas.width !== w) canvas.width = w;
     if (canvas.height !== h) canvas.height = h;
     if (!pins.hidden) {
@@ -567,16 +574,16 @@ export async function mountPhuketMap(stage, images) {
   canvas.addEventListener('webglcontextlost', event => {
     event.preventDefault();
     useFlatMap();
-    resize();
+    resize(true);
     updateAnimation();
   }, {once:true});
 
   lightChoice.addEventListener('change', updateAnimation);
   reducedMotion.addEventListener('change', updateAnimation);
   document.addEventListener('visibilitychange', updateAnimation);
-  document.fonts?.ready.then(resize);
-  if (typeof ResizeObserver === 'function') new ResizeObserver(resize).observe(stage);
-  else window.addEventListener('resize', resize);
+  if (document.fonts?.status === 'loading') document.fonts.ready.then(() => resize(true));
+  if (typeof ResizeObserver === 'function') new ResizeObserver(() => resize()).observe(stage);
+  else window.addEventListener('resize', () => resize());
   new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting;
     updateAnimation();

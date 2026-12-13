@@ -17,15 +17,23 @@ export function project(view, u, v, elevation = 0) {
 }
 
 export async function loadTerrain(images) {
-  const img = images?.elevation ?? new Image();
-  const surface = images?.surface ?? new Image();
-  if (!images) {
-    img.src = '/phuket-terrain.png';
-    surface.src = '/phuket-surface.webp';
+  async function decode(texture, originalURL) {
+    if (texture instanceof HTMLImageElement) return texture.decode().then(() => texture, () => null);
+    const image = new Image();
+    const blobURL = texture && URL.createObjectURL(texture);
+    image.src = blobURL || originalURL;
+    try {
+      await image.decode();
+      return image;
+    } catch {
+      return null;
+    } finally {
+      if (blobURL) URL.revokeObjectURL(blobURL);
+    }
   }
   const [heightImage, detailed] = await Promise.all([
-    img.decode().then(() => img, () => null),
-    surface.decode().then(() => surface, () => null),
+    decode(images?.elevation, '/phuket-terrain.png'),
+    decode(images?.surface, '/phuket-surface.webp'),
   ]);
   if (!heightImage) {
     if (detailed) return {surface:detailed, pixels:null, heightAt:() => 0};
@@ -33,10 +41,10 @@ export async function loadTerrain(images) {
   }
 
   const raster = document.createElement('canvas');
-  raster.width = img.naturalWidth;
-  raster.height = img.naturalHeight;
+  raster.width = heightImage.naturalWidth;
+  raster.height = heightImage.naturalHeight;
   const context = raster.getContext('2d', {willReadFrequently:true});
-  context.drawImage(img, 0, 0);
+  context.drawImage(heightImage, 0, 0);
   const pixels = context.getImageData(0, 0, raster.width, raster.height);
 
   function sample(x, y) {
@@ -237,11 +245,6 @@ function compile(gl, type, source) {
   const shader = gl.createShader(type);
   gl.shaderSource(shader, source);
   gl.compileShader(shader);
-  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-    const log = gl.getShaderInfoLog(shader);
-    gl.deleteShader(shader);
-    throw new Error(log || 'Terrain shader compilation failed');
-  }
   return shader;
 }
 
@@ -283,14 +286,18 @@ function terrainMesh() {
     for (let x = 0; x < columns + 2; x++) {
       const v = y * stride + x;
       const offset = (y * (columns + 2) + x) * 6;
-      triangles.set([v, v + 1, v + stride, v + 1, v + stride + 1, v + stride], offset);
+      triangles[offset] = v;
+      triangles[offset + 1] = v + 1;
+      triangles[offset + 2] = v + stride;
+      triangles[offset + 3] = v + 1;
+      triangles[offset + 4] = v + stride + 1;
+      triangles[offset + 5] = v + stride;
     }
   }
   return {vertices, triangles};
 }
 
-export function makeTerrainRenderer(canvas, {pixels, surface}) {
-  if (!pixels) throw new Error('Elevation image unavailable');
+export function prepareTerrainRenderer(canvas) {
   const gl = canvas.getContext('webgl2', {antialias:false, alpha:false, powerPreference:'low-power'});
   if (!gl) throw new Error('WebGL 2 is unavailable');
 
@@ -300,80 +307,83 @@ export function makeTerrainRenderer(canvas, {pixels, surface}) {
   gl.attachShader(program, vertex);
   gl.attachShader(program, fragment);
   gl.linkProgram(program);
-  gl.deleteShader(vertex);
-  gl.deleteShader(fragment);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+  return ({pixels, surface}) => {
+    gl.deleteShader(vertex);
+    gl.deleteShader(fragment);
+    if (!pixels) throw new Error('Elevation image unavailable');
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
 
-  gl.useProgram(program);
-  gl.enable(gl.DEPTH_TEST);
-  gl.clearColor(.05, .18, .24, 1);
-  const uniforms = Object.fromEntries(['uView', 'uScale', 'uCenter', 'uSun', 'uTime', 'uWindow', 'uPixel', 'uSurface', 'uNoise']
-    .map(name => [name, gl.getUniformLocation(program, name)]));
+    gl.useProgram(program);
+    gl.enable(gl.DEPTH_TEST);
+    gl.clearColor(.05, .18, .24, 1);
+    const uniforms = Object.fromEntries(['uView', 'uScale', 'uCenter', 'uSun', 'uTime', 'uWindow', 'uPixel', 'uSurface', 'uNoise']
+      .map(name => [name, gl.getUniformLocation(program, name)]));
 
-  const {vertices, triangles} = terrainMesh();
-  const coordinates = gl.getAttribLocation(program, 'aUV');
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-  gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
-  gl.enableVertexAttribArray(coordinates);
-  gl.vertexAttribPointer(coordinates, 2, gl.FLOAT, false, 0, 0);
-  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
-  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, triangles, gl.STATIC_DRAW);
+    const {vertices, triangles} = terrainMesh();
+    const coordinates = gl.getAttribLocation(program, 'aUV');
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(coordinates);
+    gl.vertexAttribPointer(coordinates, 2, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, triangles, gl.STATIC_DRAW);
 
-  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
 
-  // Keep the atlas within the texture limit on low-memory WebGL devices.
-  const limit = gl.getParameter(gl.MAX_TEXTURE_SIZE);
-  if (surface.height > limit) {
-    const smaller = document.createElement('canvas');
-    smaller.width = Math.round(surface.width * limit / surface.height);
-    smaller.height = limit;
-    smaller.getContext('2d').drawImage(surface, 0, 0, smaller.width, smaller.height);
-    surface = smaller;
-  }
-  gl.activeTexture(gl.TEXTURE1);
-  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, surface);
-  gl.generateMipmap(gl.TEXTURE_2D);
-  // Preserve fine land cover at oblique angles on supported devices.
-  const anisotropy = gl.getExtension('EXT_texture_filter_anisotropic');
-  if (anisotropy) {
-    const max = gl.getParameter(anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT);
-    gl.texParameterf(gl.TEXTURE_2D, anisotropy.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(2, max));
-  }
-  gl.uniform1i(uniforms.uSurface, 1);
+    // Keep the atlas within the texture limit on low-memory WebGL devices.
+    const limit = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+    if (surface.height > limit) {
+      const smaller = document.createElement('canvas');
+      smaller.width = Math.round(surface.width * limit / surface.height);
+      smaller.height = limit;
+      smaller.getContext('2d').drawImage(surface, 0, 0, smaller.width, smaller.height);
+      surface = smaller;
+    }
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, surface);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    // Preserve fine land cover at oblique angles on supported devices.
+    const anisotropy = gl.getExtension('EXT_texture_filter_anisotropic');
+    if (anisotropy) {
+      const max = gl.getParameter(anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT);
+      gl.texParameterf(gl.TEXTURE_2D, anisotropy.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(2, max));
+    }
+    gl.uniform1i(uniforms.uSurface, 1);
 
-  const noise = new Uint8Array(256 * 256 * 2);
-  let seed = 742;
-  for (let i = 0; i < noise.length; i++) {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    noise[i] = seed >>> 24;
-  }
-  gl.activeTexture(gl.TEXTURE2);
-  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, 256, 256, 0, gl.RG, gl.UNSIGNED_BYTE, noise);
-  gl.generateMipmap(gl.TEXTURE_2D);
-  gl.uniform1i(uniforms.uNoise, 2);
+    const noise = new Uint8Array(256 * 256 * 2);
+    let seed = 742;
+    for (let i = 0; i < noise.length; i++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      noise[i] = seed >>> 24;
+    }
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, 256, 256, 0, gl.RG, gl.UNSIGNED_BYTE, noise);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.uniform1i(uniforms.uNoise, 2);
 
-  return (view, sun, time) => {
-    gl.viewport(0, 0, canvas.width, canvas.height);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    gl.uniform4f(uniforms.uView, view.cosYaw, view.sinYaw, view.cosPitch, view.sinPitch);
-    gl.uniform2f(uniforms.uScale, 2 * view.scale / view.width, 2 * view.scale / view.height);
-    gl.uniform2f(uniforms.uCenter, view.centerX, view.centerZ);
-    gl.uniform4f(uniforms.uWindow, ...terrainWindow(view, pixels));
-    gl.uniform2f(uniforms.uPixel, 1 / canvas.width, 1 / canvas.height);
-    gl.uniform3fv(uniforms.uSun, sun);
-    gl.uniform1f(uniforms.uTime, time);
-    gl.drawElements(gl.TRIANGLES, triangles.length, gl.UNSIGNED_INT, 0);
+    return (view, sun, time) => {
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.uniform4f(uniforms.uView, view.cosYaw, view.sinYaw, view.cosPitch, view.sinPitch);
+      gl.uniform2f(uniforms.uScale, 2 * view.scale / view.width, 2 * view.scale / view.height);
+      gl.uniform2f(uniforms.uCenter, view.centerX, view.centerZ);
+      gl.uniform4f(uniforms.uWindow, ...terrainWindow(view, pixels));
+      gl.uniform2f(uniforms.uPixel, 1 / canvas.width, 1 / canvas.height);
+      gl.uniform3fv(uniforms.uSun, sun);
+      gl.uniform1f(uniforms.uTime, time);
+      gl.drawElements(gl.TRIANGLES, triangles.length, gl.UNSIGNED_INT, 0);
+    };
   };
 }
 

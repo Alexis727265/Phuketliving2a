@@ -76,12 +76,13 @@ async function search({persist=true}={}){clearTimeout(searchTimer);syncBudget();
   if (!filterForm.checkValidity()) {
     $('#result-count').textContent = $('#budget-error').textContent || 'Check the numbers in your filters.';
     $('#pagination').replaceChildren();
+    stopObservingGalleryPhotos($('#results'));
     $('#results').replaceChildren();
     $('#results').removeAttribute('aria-busy');
     return;
   }
-  $('#result-count').textContent='Finding your next chapter…';$('#results').setAttribute('aria-busy','true');try{const params=formParams();const result=await api.search({...params,areas:searchAreaValues(params.areas)},{signal:abort.signal});if(n!==requestId)return;if(!result.rows.length&&page>1){page=1;return search();}result.rows.forEach(p=>cache.set(p.id,p));$('#result-count').textContent=`${result.count} ${result.count===1?'property':'properties'}${savedOnly?' saved':''}`;$('#results').className='property-grid results-grid'+(viewList?' list-view':'');$('#results').innerHTML=result.rows.length?result.rows.map(property=>card(property)).join(''):`<div class="empty"><span class="sun-mark"><img class="brand-emblem" src="/brand-mark.png" width="40" height="33" alt=""></span><h3>Your place is still out there.</h3><p>${savedOnly?'Tap the heart on any property to save it here.':'Try a wider area, a different budget, or fewer preferences.'}</p><button class="btn outline" id="empty-clear">Explore all properties <svg class="arrow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg></button><p class="empty-contact"><a href="https://wa.me/66960122530">Or tell us what you’re looking for</a></p></div>`;$('#empty-clear')?.addEventListener('click',clearFilters);const total=Math.ceil(result.count/12);const pages=[];for(let i=1;i<=total;i++)if(i===1||i===total||Math.abs(i-page)<3)pages.push(i);$('#pagination').innerHTML=pages.map(i=>`<button ${i===page?'aria-current="page"':''} data-page="${i}" aria-label="Go to page ${i}">${i}</button>`).join('');$$('[data-page]').forEach(b=>b.onclick=()=>{page=Number(b.dataset.page);
-  showCollection(filterSnapshot(collectionUrl()));});syncFavorites();}catch(error){if(error.name==='AbortError'||n!==requestId)return;$('#pagination').replaceChildren();$('#result-count').textContent='Unable to load properties';$('#results').innerHTML='<div class="empty"><h3>A little pause in paradise.</h3><p>We couldn’t load the collection. Please check your connection and try again.</p><button id="retry" class="btn">Try again <svg class="arrow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg></button></div>';$('#retry').onclick=()=>search();}finally{if(n===requestId)$('#results').removeAttribute('aria-busy');}}
+  $('#result-count').textContent='Finding your next chapter…';$('#results').setAttribute('aria-busy','true');try{const params=formParams();const result=await api.search({...params,areas:searchAreaValues(params.areas)},{signal:abort.signal});if(n!==requestId)return;if(!result.rows.length&&page>1){page=1;return search();}result.rows.forEach(p=>cache.set(p.id,p));$('#result-count').textContent=`${result.count} ${result.count===1?'property':'properties'}${savedOnly?' saved':''}`;$('#results').className='property-grid results-grid'+(viewList?' list-view':'');stopObservingGalleryPhotos($('#results'));$('#results').innerHTML=result.rows.length?result.rows.map(property=>card(property,{deferPhoto:true})).join(''):`<div class="empty"><span class="sun-mark"><img class="brand-emblem" src="/brand-mark.png" width="40" height="33" alt=""></span><h3>Your place is still out there.</h3><p>${savedOnly?'Tap the heart on any property to save it here.':'Try a wider area, a different budget, or fewer preferences.'}</p><button class="btn outline" id="empty-clear">Explore all properties <svg class="arrow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg></button><p class="empty-contact"><a href="https://wa.me/66960122530">Or tell us what you’re looking for</a></p></div>`;$('#empty-clear')?.addEventListener('click',clearFilters);const total=Math.ceil(result.count/12);const pages=[];for(let i=1;i<=total;i++)if(i===1||i===total||Math.abs(i-page)<3)pages.push(i);$('#pagination').innerHTML=pages.map(i=>`<button ${i===page?'aria-current="page"':''} data-page="${i}" aria-label="Go to page ${i}">${i}</button>`).join('');$$('[data-page]').forEach(b=>b.onclick=()=>{page=Number(b.dataset.page);
+  showCollection(filterSnapshot(collectionUrl()));});observeGalleryPhotos($('#results'));syncFavorites();}catch(error){if(error.name==='AbortError'||n!==requestId)return;$('#pagination').replaceChildren();$('#result-count').textContent='Unable to load properties';$('#results').innerHTML='<div class="empty"><h3>A little pause in paradise.</h3><p>We couldn’t load the collection. Please check your connection and try again.</p><button id="retry" class="btn">Try again <svg class="arrow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg></button></div>';$('#retry').onclick=()=>search();}finally{if(n===requestId)$('#results').removeAttribute('aria-busy');}}
 function clearFilters(){filterForm.reset();syncAreaPicker();$('#sort').value='newest';savedOnly=false;page=1;search();}
 function setFilter(values) {
   const url = collectionUrl();
@@ -127,22 +128,43 @@ mapAreaForm.onsubmit = event => {
 
 const mapStage = $('#island-stage');
 let mapLoading = false;
+let mapDownload;
 function loadMap() {
   if (mapLoading) return;
   mapLoading = true;
 
-  // Begin fetching both textures while the browser loads the map modules.
-  const elevation = new Image();
-  const surface = new Image();
-  elevation.fetchPriority = 'high';
-  surface.fetchPriority = 'high';
-  elevation.src = '/phuket-terrain.png';
-  surface.src = '/phuket-surface.webp';
-  Promise.all([import('./phuket-map.mjs'), import('./phuket-terrain.mjs')])
-    .then(([{mountPhuketMap}]) => mountPhuketMap(mapStage, {elevation, surface}))
-    .catch(() => { $('#island-map-status').textContent = 'Map unavailable. Browse all Phuket areas below.'; });
+  const textures = fetch('/phuket-map-textures.bin', {priority:'high'})
+    .then(async response => {
+      if (!response.ok) throw new Error('Unable to load map textures');
+      const pack = await response.blob();
+      if (pack.size < 5) throw new Error('Incomplete map textures');
+      const header = await pack.slice(0, 4).arrayBuffer();
+      const split = 4 + new DataView(header).getUint32(0);
+      if (split <= 4 || split >= pack.size) throw new Error('Invalid map textures');
+      return {
+        elevation: pack.slice(4, split, 'image/png'),
+        surface: pack.slice(split, pack.size, 'image/webp')
+      };
+    })
+    .catch(() => null)
+    .finally(() => { mapDownload = undefined; });
+  mapDownload = textures;
+
+  import('./phuket-map.mjs?v=2')
+    .then(({mountPhuketMap}) => mountPhuketMap(mapStage, textures))
+    .catch(error => { console.error(error); $('#island-map-status').textContent = 'Map unavailable. Browse all Phuket areas below.'; });
 }
-for (const link of $$('a[href="/#phuket-map"]')) link.addEventListener('click', loadMap);
+for (const link of $$('a[href="/#phuket-map"]')) {
+  link.addEventListener('click', event => {
+    if (modifiedClick(event)) return;
+    loadMap();
+    if ($('#home-page').hidden || link.pathname !== location.pathname || link.search !== location.search) return;
+    event.preventDefault();
+    if (location.hash !== link.hash) history.pushState(history.state, '', link.hash);
+    mapStage.focus({preventScroll:true});
+    $('#phuket-map').scrollIntoView({behavior:'instant'});
+  });
+}
 if ('IntersectionObserver' in window) {
   const mapObserver = new IntersectionObserver(([entry]) => {
     if (!entry.isIntersecting) return;
@@ -194,6 +216,7 @@ function populateFacets(){populateAreas();const types=[...new Set(facets.map(p=>
 // The browser's native lazy-loading distance can queue several screens of
 // gallery photos when visitors jump straight to the map on a slow connection.
 function showGalleryPhoto(photo) {
+  if (!photo.isConnected || !photo.dataset.src) return;
   photo.src = photo.dataset.src;
   delete photo.dataset.src;
 }
@@ -203,23 +226,31 @@ const galleryPhotoObserver = typeof IntersectionObserver === 'undefined' ? null 
     for (const {target, isIntersecting} of entries) {
       if (!isIntersecting) continue;
       galleryPhotoObserver.unobserve(target);
-      showGalleryPhoto(target);
+      if (mapDownload && location.hash === '#phuket-map') mapDownload.then(() => showGalleryPhoto(target));
+      else showGalleryPhoto(target);
     }
   }, {rootMargin:'120px 0px'});
 
-function observeGalleryPhotos() {
-  for (const photo of $$('#home-page img[data-src]')) {
+function observeGalleryPhotos(root) {
+  for (const photo of root.querySelectorAll('img[data-src]')) {
     if (galleryPhotoObserver) galleryPhotoObserver.observe(photo);
     else showGalleryPhoto(photo);
   }
 }
 
-async function homeContent(){try{const rows=await api.highlights();galleryPhotoObserver?.disconnect();rows.forEach(p=>cache.set(p.id,p));const featured=rows.filter(p=>p.featured);$('#featured-title').innerHTML=featured.length?'Featured <em>island retreats.</em>':'New to <em>the collection.</em>';$('#featured-results').innerHTML=(featured.length?featured:rows).slice(0,3).map(property=>card(property,{deferPhoto:true})).join('');
+function stopObservingGalleryPhotos(root) {
+  if (!galleryPhotoObserver) return;
+  for (const photo of root.querySelectorAll('img[data-src]')) galleryPhotoObserver.unobserve(photo);
+}
+
+async function homeContent(){try{const rows=await api.highlights();
+const homeGalleries = ['#featured-results', '#area-grid', '#collection-grid'].map(selector => $(selector));
+homeGalleries.forEach(stopObservingGalleryPhotos);rows.forEach(p=>cache.set(p.id,p));const featured=rows.filter(p=>p.featured);$('#featured-title').innerHTML=featured.length?'Featured <em>island retreats.</em>':'New to <em>the collection.</em>';$('#featured-results').innerHTML=(featured.length?featured:rows).slice(0,3).map(property=>card(property,{deferPhoto:true})).join('');
 $('#area-grid').innerHTML=discoveryAreas.map(area=>`<a class="area-card reveal" href="/?area=${encodeURIComponent(area.area)}#explore" data-area="${esc(area.area)}"><img data-src="${esc(discoveryPhoto(area.key))}" alt="${esc(area.alt)}" loading="lazy" width="640" height="800"><small>EXPLORE THE NEIGHBORHOOD</small><h3>${esc(area.name)}</h3><div class="area-caption">${esc(area.caption)}</div><span><svg class="arrow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg></span></a>`).join('');
 const configs=[{key:'villas',title:'Villas & private escapes',label:'ROOM TO BREATHE',alt:'Illustrative private pool villa with a tranquil terrace',filter:{type:'Villa'}},{key:'apartments',title:'Coastal apartments',label:'YOUR ISLAND HIDEAWAY',alt:'Illustrative contemporary apartment interior',filter:{type:'Condo or Apartment'}},{key:'long-stay',title:'A longer kind of stay',label:'MAKE YOURSELF AT HOME',alt:'Illustrative light-filled living room with natural furnishings',filter:{offer:'rent',period:'month'}},{key:'ownership',title:'Your own place in Phuket',label:'A NEW CHAPTER',alt:'Illustrative modern home with a pool',filter:{offer:'sale'}}];
 $('#collection-grid').innerHTML=configs.map((c,i)=>`<a class="collection-card reveal" href="/?${new URLSearchParams(c.filter)}#explore" data-collection="${i}"><img data-src="${esc(discoveryPhoto(c.key))}" alt="${esc(c.alt)}" loading="lazy" width="1200" height="627"><p>${c.label}</p><h3>${c.title}</h3><span>Find your place <svg class="arrow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg></span></a>`).join('');
 $$('[data-collection]').forEach(a=>a.onclick=e=>{if(modifiedClick(e))return;e.preventDefault();setFilter(configs[Number(a.dataset.collection)].filter);});
-syncFavorites();observe();observeGalleryPhotos();}catch{$('#featured-results').innerHTML='<p>Explore the full collection below, or contact us directly.</p>';}}
+syncFavorites();observe();homeGalleries.forEach(observeGalleryPhotos);}catch{$('#featured-results').innerHTML='<p>Explore the full collection below, or contact us directly.</p>';}}
 const heroPhotoCreditSlot = $('#hero-photo-credit');
 if (['/', '/index.html'].includes(location.pathname) && !heroPhotoCreditSlot.hasChildNodes()) {
   heroPhotoCreditSlot.innerHTML = heroPhotoCredit(config.heroImage);
