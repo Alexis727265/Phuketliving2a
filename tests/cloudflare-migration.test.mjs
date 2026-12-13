@@ -350,27 +350,6 @@ function runAnalytics(location, storage, choices = null) {
   return {appended, events, reloads: () => reloads};
 }
 
-test('social landing links serve the homepage at distinct analytics paths', async () => {
-  const origin = 'https://phuketliving.cc.cd';
-  const worker = makeWorker({'/index.html':readFileSync(new URL('../index.html', import.meta.url), 'utf8')});
-  const get = path => worker.fetch(new Request(origin + path), {});
-  for (const source of ['whatsapp', 'facebook', 'instagram']) {
-    const path = '/from/' + source;
-    const page = await get(path);
-    assert.equal(page.status, 200);
-    const body = await page.text();
-    assert.ok(body.includes(`<link rel="canonical" href="${origin}/">`));
-    assert.match(body, /id="home-page"/);
-    assert.match(body, /src="\/privacy-choices\.mjs"/);
-    for (const decorated of [path + '/', path + '?fbclid=test']) {
-      const response = await get(decorated);
-      assert.equal(response.status, 302);
-      assert.equal(response.headers.get('location'), origin + path);
-    }
-  }
-  assert.equal((await get('/from/unknown')).status, 404);
-});
-
 test('optional analytics requires a recent opt-in and is limited to clean public URLs', () => {
   const key = 'phuket-living-analytics-v2';
   const now = Date.now();
@@ -381,19 +360,14 @@ test('optional analytics requires a recent opt-in and is limited to clean public
     assert.equal(runAnalytics({}, storage).appended.length, 0);
   }
   assert.equal(runAnalytics({}, {getItem: () => { throw Error('Blocked'); }}).appended.length, 0);
-  assert.equal(runAnalytics({pathname: '/from/whatsapp'}, {getItem: () => null}).appended.length, 0);
 
   let preference = allow;
   const storage = {getItem: () => JSON.stringify(preference)};
   for (const location of [
     {pathname: '/cookies'}, {pathname: '/studio'}, {pathname: '/property/missing'},
     {search: '?area=Rawai'}, {hostname: 'preview.invalid'},
-    {pathname: '/from/unknown'}, {pathname: '/from/facebook', search: '?fbclid=test'},
   ]) {
     assert.equal(runAnalytics(location, storage).appended.length, 0);
-  }
-  for (const source of ['whatsapp', 'facebook', 'instagram']) {
-    assert.equal(runAnalytics({pathname: '/from/' + source}, storage).appended.length, 1);
   }
 
   const page = runAnalytics({pathname: '/property/' + randomUUID()}, storage);

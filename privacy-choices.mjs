@@ -52,7 +52,6 @@ if (choices) {
 }
 
 const publicPage = ['/', '/index.html'].includes(location.pathname)
-  || /^\/from\/(whatsapp|facebook|instagram)$/.test(location.pathname)
   || /^\/property\/[a-f\d-]{36}\/?$/i.test(location.pathname);
 if (location.hostname === 'phuketliving.cc.cd' && publicPage && !location.search && allowsAnalytics()) {
   const beacon = document.createElement('script');

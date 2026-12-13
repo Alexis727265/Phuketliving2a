@@ -50,14 +50,12 @@ async function serveVideo(request, path, send) {
 }
 export function makeWorker(assets){return {async fetch(request,env,ctx){const u=new URL(request.url);
 const route=u.pathname, db=env?.DB;
-const socialPath = route.replace(/\/$/, '');
-const socialLanding = /^\/from\/(whatsapp|facebook|instagram)$/.test(socialPath);
 const policyPath = route.replace(/(?:\.html|\/)$/, '');
 const guide = db && rentalGuides.find(page => page.path === route.replace(/\/$/, ''));
 const pathId = route.match(propertyPath)?.[1]?.toLowerCase();
 const oldId = u.searchParams.get('property')?.toLowerCase();
 if (db && u.hostname === previousHostname && ['GET', 'HEAD'].includes(request.method)) {
-  const publicRoute = guide || pathId || policyRoutes.has(policyPath) || socialLanding
+  const publicRoute = guide || pathId || policyRoutes.has(policyPath)
     || ['/', '/index.html', '/robots.txt', '/sitemap.xml'].includes(route);
   if (publicRoute) {
     const target = new URL(publicOrigin);
@@ -86,9 +84,6 @@ if(!['GET','HEAD'].includes(request.method))return new Response('Method not allo
 };
 if (db && ['/phuket-living-hero.webp','/phuket-living-share.jpg'].includes(route)) {
   return Response.redirect(u.origin+config.heroImage,302);
-}
-if (socialLanding && (route !== socialPath || u.search)) {
-  return new Response(null, {status: 302, headers: {location: u.origin + socialPath, 'cache-control': 'no-store'}});
 }
 if(u.pathname.startsWith('/videos/'))return serveVideo(request,u.pathname.slice('/videos/'.length),send);
 if(u.pathname==='/robots.txt'&&env?.STAGING_READ_ONLY==='1')return respond('User-agent: *\nDisallow: /\n',200,mime.txt);
@@ -136,7 +131,7 @@ if(priceOnRequest(p))delete structured.offers;
 rendered=rendered.replace('</head>',`<script type="application/ld+json">${JSON.stringify(structured).replace(/</g,'\\u003c')}</script></head>`);const content=`<section id="server-content" class="detail-wrap"><p class="eyebrow">${escapeHTML(p.location)} · ${p.offer==='sale'?'FOR SALE':'FOR RENT'}</p><h1>${escapeHTML(clean(p.title))}</h1>${photo?`<img src="${escapeHTML(photo)}" alt="${escapeHTML(p.details?.photo_alt?.[0] || clean(p.title)+' – property photo 1')}" width="1200" height="850" class="preview-cover">`:''}${listingVideoUrl(p)?`<section class="listing-video"><h2>Property video</h2><video controls playsinline preload="none" src="${listingVideoUrl(p)}" aria-label="Property video"></video></section>`:''}<h2>${escapeHTML(displayPrice(p))} ${displayPeriod(p)}</h2><p>${[...roomLabels(p), ...(p.size_sqm ? [p.size_sqm+' m²'] : [])].map(escapeHTML).join(' · ')}</p><p class="description">${escapeHTML(p.description)}</p><p>${p.features.map(escapeHTML).join(' · ')}</p><a class="btn" href="https://wa.me/66960122530?text=${encodeURIComponent('Hello, I am interested in '+p.title+' (Reference: '+p.id+') '+u.origin+'/property/'+p.id)}">Inquire on WhatsApp ↗</a></section>`;
 rendered=rendered.replace('<div id="home-page">','<div id="home-page" hidden>').replace('<main id="main" tabindex="-1">','<main id="main" tabindex="-1">'+content);return respond(rendered);
 }catch{return respond(meta(html,{title:'Phuket Living — Property connection unavailable',description:'Please try again or contact Phuket Living on WhatsApp.',url:u.origin+u.pathname}),503);}}
-if(!socialLanding&&!['/','/index.html','/admin','/studio','/studio/'].includes(u.pathname))return respond('<!doctype html><title>Page not found | Phuket Living</title><h1>Page not found</h1><a href="/">Return to Phuket Living</a>',404);
+if(!['/','/index.html','/admin','/studio','/studio/'].includes(u.pathname))return respond('<!doctype html><title>Page not found | Phuket Living</title><h1>Page not found</h1><a href="/">Return to Phuket Living</a>',404);
 let rendered = meta(html, {title: homepageTitle, description: homepageDescription, url: u.origin + '/', photo: new URL(config.heroImage, u.origin).href});
 if (['/admin','/studio','/studio/'].includes(route)) {
   rendered = rendered.replace('</head>', '<meta name="robots" content="noindex,nofollow"></head>');
