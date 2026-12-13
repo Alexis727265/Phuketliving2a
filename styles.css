@@ -340,6 +340,11 @@
   width: 100%;
 }
 
+/* Jump directly to the map so scrolling past galleries does not queue their photos. */
+html:has(#phuket-map:target) {
+  scroll-behavior: auto;
+}
+
 .island-map {
   margin: 0 0 clamp(28px, 5vw, 60px);
   overflow: hidden;
