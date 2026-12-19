@@ -553,7 +553,9 @@ test('bilingual policy notices agree on the brand, identity, contact and manual 
   assert.equal(privacy.match(/Vera Leroy/g).length,2);
   assert.match(privacy,/90 days after the last contact/);
   assert.match(privacy,/90 วันหลังติดต่อกันครั้งล่าสุด/);
-  assert.doesNotMatch(privacy,/Pa Klok|ป่าคลอก|Supabase/);
+  assert.match(privacy,/<strong>Operating location<\/strong><br>Pa Klok, Thalang, Phuket 83110, Thailand<\/p>/);
+  assert.match(privacy,/<strong>พื้นที่ดำเนินงาน<\/strong><br>ตำบลป่าคลอก อำเภอถลาง จังหวัดภูเก็ต 83110 ประเทศไทย<\/p>/);
+  assert.doesNotMatch(privacy,/Supabase/);
   assert.match(policy('terms'),/independent real estate agent/);
   assert.match(policy('terms'),/ไม่ได้จดทะเบียนจัดตั้งเป็นบริษัท/);
   assert.match(policy('index'),/id="contact-notice">[^<>]*Vera Leroy/);
