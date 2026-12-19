@@ -9,6 +9,8 @@ import {makeWorker} from '../worker.mjs';
 import {createApi} from '../cloudflare/client.mjs';
 import {validateVideoFile,maxVideoBytes} from '../video.mjs';
 
+// Node's test environment substitutes a TransformStream for the Workers fixed-length stream.
+globalThis.FixedLengthStream ??= class extends TransformStream {constructor(size){super();}};
 function harness() {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys=ON;'+readFileSync(new URL('../cloudflare/schema.sql',import.meta.url),'utf8'));
@@ -44,7 +46,7 @@ function harness() {
     MEDIA:{
       head:async key=>objects.has(key)?info(key,objects.get(key)):null,
       get:async (key,{range}={})=>{const data=objects.get(key);return data?{body:range?data.subarray(range.offset,range.offset+range.length):data}:null;},
-      put:async (key,data)=>{objects.set(key,Buffer.from(data));return info(key,data);},
+      put:async (key,data)=>{const bytes=data instanceof ReadableStream?Buffer.from(await new Response(data).arrayBuffer()):Buffer.from(data);objects.set(key,bytes);return info(key,bytes);},
       delete:async keys=>{for(const key of [keys].flat())objects.delete(key);},
       createMultipartUpload:async key=>{const id=randomUUID();uploads.set(id,new Map());return multipart(key,id);},
       resumeMultipartUpload:multipart,
@@ -436,4 +438,25 @@ test('website enquiries can be read beyond the old 100-row inbox limit', async (
   assert.equal(last.total, 100);
   assert.deepEqual(last.messages, []);
   assert.equal((await api.messagePage(4)).messages.length, 25);
+});
+
+test('admin photo uploads accept 8K and exceed the old 3 MB ceiling', async()=>{
+  const {objects,send}=harness();
+  const path=randomUUID()+'/'+randomUUID()+'.jpg';
+  const jpeg=(width,height,length=13)=>{
+    const bytes=new Uint8Array(length);
+    bytes.set([255,216,255,192,0,8,8,height>>8,height&255,width>>8,width&255,1]);
+    bytes[12]=217;
+    return bytes;
+  };
+  const headers={'x-phuket-admin':'1','content-type':'image/jpeg'};
+  const upload=bytes=>send('/studio/api/images/'+path,{method:'PUT',headers,body:new Blob([bytes],{type:'image/jpeg'})});
+  const photo=jpeg(7680,4320,4_000_000);
+  assert.equal((await upload(photo)).status,200);
+  assert.equal(objects.get('images/'+path).length,photo.length);
+  assert.equal((await upload(jpeg(7681,4320))).status,400);
+  assert.equal((await upload(jpeg(7680,4321))).status,400);
+  assert.equal((await upload(jpeg(4320,7680))).status,200);
+  const tooLarge=await send('/studio/api/images/'+path,{method:'PUT',headers:{...headers,'content-length':'100000001'},body:'x'});
+  assert.equal(tooLarge.status,413);
 });

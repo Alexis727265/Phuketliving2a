@@ -25,11 +25,35 @@ export async function mediaResponse(request,bucket,key,video,{privateMedia=video
   return object?new Response(object.body,{status,headers:h}):new Response(null,{status:404});
 }
 export async function putPhoto(req,env,path) {
-  if(!photoPath(path)||!req.body||Number(req.headers.get('content-length')||Infinity)>3000000) throw fail('Choose a JPEG under 3 MB.');
-  const bytes=new Uint8Array(await req.arrayBuffer());validateJpeg(bytes);
-  const object=await env.MEDIA.put('images/'+path,bytes,{onlyIf:{etagDoesNotMatch:'*'},httpMetadata:{contentType:'image/jpeg'}});
-  if(!object)throw fail('That photo already exists.',409);
-  return json({ok:true});
+  const size=Number(req.headers.get('content-length'));
+  if(!photoPath(path)||!req.body||!Number.isSafeInteger(size)||size<12)throw fail('Choose a valid JPEG photo.');
+  if(size>100_000_000)throw fail('Cloudflare allows up to 100 MB per photo upload.',413);
+
+  // Only inspect the bounded JPEG header, not the entire high-resolution body.
+  const prefix=new Uint8Array(Math.min(size,1024*1024));
+  const reader=req.clone().body.getReader();
+  let offset=0;
+  try{
+    while(offset<prefix.length){
+      const {done,value}=await reader.read();
+      if(done)break;
+      const part=value.subarray(0,prefix.length-offset);
+      prefix.set(part,offset);offset+=part.length;
+    }
+    validateJpeg(prefix.subarray(0,offset),100_000_000,7680,4320);
+  }catch(error){throw fail(error.message);}
+  finally{void reader.cancel().catch(()=>{});reader.releaseLock();}
+
+  // Use a fixed-length stream so R2 can accept the full upload without buffering it in Worker memory.
+  const stream=new FixedLengthStream(size),controller=new AbortController();
+  const pump=req.body.pipeTo(stream.writable,{signal:controller.signal});
+  pump.catch(()=>{});
+  try{
+    const object=await env.MEDIA.put('images/'+path,stream.readable,{onlyIf:{etagDoesNotMatch:'*'},httpMetadata:{contentType:'image/jpeg'}});
+    if(!object)throw fail('That photo already exists.',409);
+    await pump;
+    return json({ok:true});
+  }finally{controller.abort();}
 }
 export async function upload(req,env,path) {
   if(!validVideoPath(path)) throw fail('Invalid video path.');

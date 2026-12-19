@@ -29,8 +29,8 @@ export function validateProperty(input, photos, { emailOnly = false } = {}) {
     ...(emailOnly ? {} : {name:text(input.name,'Name',100),phone:text(input.phone,'Phone',40)})};
 }
 // Read JPEG SOF markers, not the untrusted filename or MIME type.
-export function validateJpeg(bytes, maxBytes = 3_000_000) {
-  if (!(bytes instanceof Uint8Array) || bytes.length < 12 || bytes.length > maxBytes || bytes[0] !== 0xff || bytes[1] !== 0xd8) throw new Error('Image must be a JPEG under 3 MB');
+export function validateJpeg(bytes, maxBytes = 3_000_000, maxLong = 1920, maxShort = 1080) {
+  if (!(bytes instanceof Uint8Array) || bytes.length < 12 || bytes.length > maxBytes || bytes[0] !== 0xff || bytes[1] !== 0xd8) throw new Error(maxBytes===3_000_000 ? 'Image must be a JPEG under 3 MB' : 'Image must be a JPEG up to 100 MB');
   let offset = 2;
   while (offset + 4 <= bytes.length) {
     if (bytes[offset++] !== 0xff) throw new Error('Malformed JPEG');
@@ -44,7 +44,7 @@ export function validateJpeg(bytes, maxBytes = 3_000_000) {
     if ((marker >= 0xc0 && marker <= 0xc3) || (marker >= 0xc5 && marker <= 0xc7) || (marker >= 0xc9 && marker <= 0xcb) || (marker >= 0xcd && marker <= 0xcf)) {
       if (len < 8) throw new Error('Malformed JPEG');
       const height=(bytes[offset+3]<<8)|bytes[offset+4], width=(bytes[offset+5]<<8)|bytes[offset+6];
-      if (!width || !height || Math.max(width,height)>1920 || Math.min(width,height)>1080) throw new Error('Image must fit within 1080p');
+      if (!width || !height || Math.max(width,height)>maxLong || Math.min(width,height)>maxShort) throw new Error(maxLong===1920 ? 'Image must fit within 1080p' : 'Image must fit within 8K (7680 × 4320)');
       return { width, height };
     }
     offset += len;
