@@ -45,7 +45,7 @@ function harness() {
     DB:{prepare},
     MEDIA:{
       head:async key=>objects.has(key)?info(key,objects.get(key)):null,
-      get:async (key,{range}={})=>{const data=objects.get(key);return data?{body:range?data.subarray(range.offset,range.offset+range.length):data}:null;},
+      get:async (key,{range}={})=>{const data=objects.get(key);return data?{...info(key,data),body:range?data.subarray(range.offset,range.offset+range.length):data}:null;},
       put:async (key,data)=>{const bytes=data instanceof ReadableStream?Buffer.from(await new Response(data).arrayBuffer()):Buffer.from(data);objects.set(key,bytes);return info(key,bytes);},
       delete:async keys=>{for(const key of [keys].flat())objects.delete(key);},
       createMultipartUpload:async key=>{const id=randomUUID();uploads.set(id,new Map());return multipart(key,id);},
@@ -171,11 +171,15 @@ test('Cloudflare accepts inquiries and blocks public property submissions and at
   assert.deepEqual((await api.get(pending.id)).details.photo_alt,['Courtyard and pool']);
   const publicImage=await send('/images/'+path);
   assert.equal(publicImage.status,200);
-  assert.match(publicImage.headers.get('cache-control'),/private, no-store/);
+  assert.match(publicImage.headers.get('cache-control'),/private, no-cache, must-revalidate, no-transform/);
+  const validator = publicImage.headers.get('etag');
+  assert.equal((await send('/images/'+path,{headers:{'if-none-match':validator}})).status,304);
+  assert.equal((await send('/studio/api/images/'+path,{headers:{'if-none-match':validator}})).status,200);
   assert.deepEqual(new Uint8Array(await publicImage.arrayBuffer()),new Uint8Array(await photo.arrayBuffer()));
   assert.equal((await send('/images/'+pending.id+'/unattached.jpg')).status,404);
   await api.setStatus(pending.id,'pending');
   assert.equal((await send('/images/'+path)).status,404);
+  assert.equal((await send('/images/'+path,{headers:{'if-none-match':validator}})).status,404);
   const worker=makeWorker({'/index.html':readFileSync(new URL('../index.html',import.meta.url),'utf8')});
   const home=await worker.fetch(new Request('https://stage.invalid/'),env);
   const html=await home.text();
@@ -459,4 +463,48 @@ test('admin photo uploads accept 8K and exceed the old 3 MB ceiling', async()=>{
   assert.equal((await upload(jpeg(4320,7680))).status,200);
   const tooLarge=await send('/studio/api/images/'+path,{method:'PUT',headers:{...headers,'content-length':'100000001'},body:'x'});
   assert.equal(tooLarge.status,413);
+});
+
+
+test('static artwork is unchanged and conditionally cached; executable code revalidates', async () => {
+  const texture=new Uint8Array([1,2,3,4,255]);
+  const worker=makeWorker({'/phuket-map-textures.bin':texture,'/main.mjs':'export const value = 1;'});
+  const url='https://stage.invalid/phuket-map-textures.bin';
+  const first=await worker.fetch(new Request(url),{});
+  assert.equal(first.status,200);
+  assert.match(first.headers.get('cache-control'),/max-age=900.*no-transform/);
+  assert.deepEqual(new Uint8Array(await first.arrayBuffer()),texture);
+  const again=await worker.fetch(new Request(url,{headers:{'if-none-match':first.headers.get('etag')}}),{});
+  assert.equal(again.status,304);
+  assert.equal((await again.arrayBuffer()).byteLength,0);
+  const script=await worker.fetch(new Request('https://stage.invalid/main.mjs'),{});
+  assert.match(script.headers.get('cache-control'),/max-age=0, must-revalidate/);
+  assert.equal(await script.text(),'export const value = 1;');
+});
+
+test('public image edge cache serves identical bytes, but drafts cannot use cached images', async () => {
+  const {env,objects}=harness();
+  const id=randomUUID(),path=id+'/'+randomUUID()+'.jpg',url='https://stage.invalid/images/'+path;
+  const data=new Uint8Array([255,216,1,2,3,4,255,217]);
+  objects.set('images/'+path,data);
+  await env.DB.prepare("INSERT INTO pl2_properties (id,title,location,description,offer,property_type,price,price_period,status,image_paths) VALUES (?,?,?,?,?,?,?,?,?,?)").bind(id,'Photo cache test','Rawai','Test','rent','Villa',30000,'month','published',JSON.stringify([path])).run();
+  const stored=new Map(), pending=[];
+  const original=globalThis.caches;
+  globalThis.caches={default:{
+    async match(req){return stored.get(req.url)?.clone();},
+    async put(req,res){stored.set(req.url,new Response(await res.arrayBuffer(),{headers:res.headers,status:res.status}));},
+  }};
+  const ctx={waitUntil(p){pending.push(p);}};
+  try{
+    const miss=await cloudRoute(new Request(url),env,ctx);
+    assert.equal(miss.headers.get('x-photo-cache'),'MISS');
+    assert.deepEqual(new Uint8Array(await miss.arrayBuffer()),data);
+    await Promise.all(pending);
+    const hit=await cloudRoute(new Request(url),env,ctx);
+    assert.equal(hit.headers.get('x-photo-cache'),'HIT');
+    assert.match(hit.headers.get('cache-control'),/private, no-cache/);
+    assert.deepEqual(new Uint8Array(await hit.arrayBuffer()),data);
+    await env.DB.prepare("UPDATE pl2_properties SET status='pending' WHERE id=?").bind(id).run();
+    assert.equal((await cloudRoute(new Request(url),env,ctx)).status,404);
+  }finally{if(original===undefined)delete globalThis.caches;else globalThis.caches=original;}
 });

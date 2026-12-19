@@ -11,11 +11,20 @@ const tusModule = `const module = { exports: {} };\nconst exports = module.expor
 assets['/tus.mjs'] = tusModule;
 await writeFile('dist/tus.mjs', tusModule);
 const binaryAssets = ['brand-mark.png', 'phuket-living-logo.webp', 'phuket-coast-maksim-romashkin.webp', 'phuket-terrain.png', 'phuket-surface.webp'];
-const binaryModules = [];
+const binaryModules = [`function lazyAsset(path, load) {
+  let value;
+  Object.defineProperty(assets,path,{enumerable:true,get(){return value ??= load();}});
+}
+function decodeAsset(base64) {
+  if(typeof Uint8Array.fromBase64==='function')return Uint8Array.fromBase64(base64);
+  const raw=atob(base64),bytes=new Uint8Array(raw.length);
+  for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
+  return bytes;
+}`];
 for (const file of binaryAssets) {
   await copyFile(file, 'dist/' + file);
   const base64 = (await readFile(file)).toString('base64');
-  binaryModules.push(`assets[${JSON.stringify('/' + file)}] = Uint8Array.from(atob(${JSON.stringify(base64)}), byte => byte.charCodeAt(0));`);
+  binaryModules.push(`lazyAsset(${JSON.stringify('/' + file)}, () => decodeAsset(${JSON.stringify(base64)}));`);
 }
 // Keep both original textures in one response and preserve their individual URLs.
 const elevationAsset = '/phuket-terrain.png';
@@ -25,9 +34,10 @@ const elevation = await readFile('dist' + elevationAsset);
 const packHeader = Buffer.alloc(4);
 packHeader.writeUInt32BE(elevation.length);
 await writeFile('dist' + texturePack, Buffer.concat([packHeader, elevation, await readFile('dist' + surfaceAsset)]));
-binaryModules.push(`assets[${JSON.stringify(texturePack)}] = new Blob([Uint8Array.of(${[...packHeader].join(',')}), assets[${JSON.stringify(elevationAsset)}], assets[${JSON.stringify(surfaceAsset)}]]);`);
+binaryModules.push(`lazyAsset(${JSON.stringify(texturePack)}, () => new Blob([Uint8Array.of(${[...packHeader].join(',')}), assets[${JSON.stringify(elevationAsset)}], assets[${JSON.stringify(surfaceAsset)}]]));`);
 await writeFile('dist/robots.txt','User-agent: *\nAllow: /\nDisallow: /admin\nSitemap: https://phuketliving.aleroy953.workers.dev/sitemap.xml\n');
 await mkdir('release',{recursive:true});await writeFile('release/worker.mjs',`import {makeWorker} from './worker-runtime.mjs';\nconst assets=${JSON.stringify(assets)};\n${binaryModules.join('\n')}\nexport default makeWorker(assets);\n`);await build({entryPoints:['worker.mjs'],bundle:true,platform:'browser',target:'es2022',format:'esm',outfile:'release/worker-runtime.mjs'});await copyFile('config.mjs','release/config.mjs');
 console.log('Built static assets and Cloudflare Worker.');
 await copyFile('pricing.mjs','release/pricing.mjs');
 await copyFile('video.mjs','release/video.mjs');
+

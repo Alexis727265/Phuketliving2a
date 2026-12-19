@@ -4,11 +4,43 @@ const chunk=8*1024*1024;
 export const json=(value,status=200)=>Response.json(value,{status,headers:{'cache-control':'private, no-store','x-content-type-options':'nosniff'}});
 export const fail=(message,status=400)=>Object.assign(new Error(message),{status});
 export const photoPath=path=>/^[a-f\d-]{36}\/[\w.-]+\.jpe?g$/i.test(path) && !path.includes('..');
-export async function mediaResponse(request,bucket,key,video,{privateMedia=video}={}) {
-  const head=await bucket.head(key);
-  if (!head) return new Response(null,{status:404});
-  const h=new Headers({'content-type':video?'video/mp4':'image/jpeg','cache-control':privateMedia?'private, no-store':'public, max-age=3600','x-content-type-options':'nosniff','accept-ranges':'bytes','etag':head.httpEtag});
+// Public listing visibility is checked by cloudRoute before entering this function.
+const publicPhotoCacheControl = 'private, no-cache, must-revalidate, no-transform';
+const matchesETag = (request, tag) => (request.headers.get('if-none-match') || '')
+  .split(',').some(value => value.trim() === '*' || value.trim().replace(/^W\//, '') === tag.replace(/^W\//, ''));
+export async function mediaResponse(request,bucket,key,video,{privateMedia=video,publicPhoto=false,ctx}={}) {
   const range=request.headers.get('range');
+  const conditional=(publicPhoto || !privateMedia) && request.headers.has('if-none-match');
+  const fullPhoto=!video && request.method==='GET' && !range && !conditional;
+  let edge,cacheKey,hit;
+  if(publicPhoto && fullPhoto && ctx?.waitUntil) {
+    try {
+      edge=globalThis.caches?.default;
+      if(edge) {
+        const cacheUrl=new URL(request.url);
+        cacheUrl.search='';
+        cacheUrl.searchParams.set('__pl_photo_cache','v1');
+        cacheKey=new Request(cacheUrl,{method:'GET'});
+        hit=await edge.match(cacheKey);
+      }
+    } catch { edge=undefined;hit=undefined; }
+  }
+  // Keep the existing fast cold-photo path: a single R2 GET provides both
+  // metadata and body. On an edge hit, verify the current R2 object's ETag
+  // before serving it, so replacements and removals never show stale bytes.
+  const head=await (fullPhoto && !hit ? bucket.get(key) : bucket.head(key));
+  if (!head) {
+    if(hit)void hit.body?.cancel().catch(()=>{});
+    return new Response(null,{status:404,headers:{'cache-control':'private, no-store'}});
+  }
+  const h=new Headers({'content-type':video?'video/mp4':'image/jpeg',
+    'cache-control':publicPhoto?publicPhotoCacheControl:privateMedia?'private, no-store':'public, max-age=3600, no-transform',
+    'x-content-type-options':'nosniff','accept-ranges':'bytes','etag':head.httpEtag});
+  // Allow a browser to reuse the exact same bytes, but only after authorization and
+  // the current object's ETag have been checked. Never cache admin previews.
+  if ((publicPhoto || !privateMedia) && head.httpEtag && matchesETag(request,head.httpEtag)) {
+    return new Response(null,{status:304,headers:h});
+  }
   let start=0,end=head.size-1,status=200;
   if (range && (!request.headers.has('if-range')||request.headers.get('if-range')===head.httpEtag)) {
     const m=/^bytes=(\d*)-(\d*)$/.exec(range);
@@ -21,8 +53,26 @@ export async function mediaResponse(request,bucket,key,video,{privateMedia=video
   }
   h.set('content-length',String(end-start+1));
   if(request.method==='HEAD')return new Response(null,{status,headers:h});
-  const object=await bucket.get(key,status===206?{range:{offset:start,length:end-start+1}}:{});
-  return object?new Response(object.body,{status,headers:h}):new Response(null,{status:404});
+
+  if(hit) {
+    if(hit.status===200 && hit.headers.get('etag')===head.httpEtag) {
+      h.set('x-photo-cache','HIT');
+      return new Response(hit.body,{status:200,headers:h});
+    }
+    void hit.body?.cancel().catch(()=>{});
+  }
+  const object=fullPhoto && !hit ? head : await bucket.get(key,status===206?{range:{offset:start,length:end-start+1}}:{});
+  if(!object)return new Response(null,{status:404,headers:{'cache-control':'private, no-store'}});
+  const response=new Response(object.body,{status,headers:h});
+  if(edge && cacheKey && head.size<=8*1024*1024 && head.httpEtag) {
+    const copy=response.clone();
+    const cacheHeaders=new Headers(h);
+    cacheHeaders.set('cache-control','public, max-age=86400, no-transform');
+    try { ctx.waitUntil(edge.put(cacheKey,new Response(copy.body,{status:200,headers:cacheHeaders})).catch(()=>{})); }
+    catch { void copy.body?.cancel().catch(()=>{}); }
+    response.headers.set('x-photo-cache','MISS');
+  }
+  return response;
 }
 export async function putPhoto(req,env,path) {
   const size=Number(req.headers.get('content-length'));
@@ -94,3 +144,4 @@ export async function upload(req,env,path) {
   }
   throw fail('Method not allowed.',405);
 }
+

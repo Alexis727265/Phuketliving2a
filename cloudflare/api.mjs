@@ -113,7 +113,7 @@ export async function adminRoute(req,env,tail,identity) {
   }
   throw fail('Unknown endpoint.',404);
 }
-export async function cloudRoute(req,env) {
+export async function cloudRoute(req,env,ctx) {
   const url=new URL(req.url),p=url.pathname,m=req.method;
   try {
     if(p.startsWith('/studio/api/'))return await adminRoute(req,env,p.slice('/studio/api/'.length),await adminIdentity(req,env));
@@ -130,7 +130,7 @@ export async function cloudRoute(req,env) {
       const path=decodeURIComponent(p.slice(8));
       if(editorialPhotos.has(path))return await mediaResponse(req,env.MEDIA,'images/'+path,false);
       if(!photoPath(path)||!await env.DB.prepare("SELECT 1 FROM pl2_properties WHERE id=? AND status='published' AND EXISTS (SELECT 1 FROM json_each(image_paths) WHERE value=?)").bind(path.split('/')[0],path).first())throw fail('Photo unavailable.',404);
-      return await mediaResponse(req,env.MEDIA,'images/'+path,false,{privateMedia:true});
+      return await mediaResponse(req,env.MEDIA,'images/'+path,false,{publicPhoto:true,ctx});
     }
     if(p.startsWith('/videos/')){
       const path=p.slice(8);if(!validVideoPath(path)||!await env.DB.prepare("SELECT 1 FROM pl2_properties WHERE id=? AND video_path=? AND status='published'").bind(path.split('/')[0],path).first())throw fail('Video unavailable.',404);
@@ -139,3 +139,4 @@ export async function cloudRoute(req,env) {
     throw fail('Unknown endpoint.',404);
   }catch(e){return json({error:e.status?e.message:'Unable to complete the request. Please try again.'},e.status||500);}
 }
+
