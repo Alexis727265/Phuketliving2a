@@ -1,20 +1,10 @@
 import {validate} from './listing.mjs';
 import {validVideoPath,validateVideoFile} from '../video.mjs';
-// Send only a rounded image byte budget, never raw connection measurements.
-// Reserve one RTT and a 20% margin for headers, processing and contention.
-export function photoBudget(connection) {
-  const {downlink,rtt}=connection||{};
-  if (!Number.isFinite(downlink) || downlink<=0 || downlink>10 ||
-      !Number.isFinite(rtt) || rtt<0 || rtt>=200) return 0;
-  return Math.floor((200-rtt)*downlink*0.8/8/5)*5;
-}
 export const imageUrl = (path, {admin = false} = {}) => path
   ? (admin ? '/studio/api/images/' : '/images/')+path.split('/').map(encodeURIComponent).join('/')
   : '';
-export function webImage(path, connection=globalThis.navigator?.connection) {
-  const kb=photoBudget(connection);
-  return path ? imageUrl(path)+'?web=1'+(kb ? '&kb='+kb : '') : '';
-}
+// One stable URL lets cards, preloads, the gallery and shared pages reuse the same file.
+export const webImage = (path,options) => path ? imageUrl(path,options)+'?web=720' : '';
 const chunkSize = 8 * 1024 * 1024;
 export function createApi(send = globalThis.fetch) {
   let loggedIn = false;

@@ -1,80 +1,80 @@
 import {validateJpeg} from '../backend/validation.mjs';
-// Only called after the normal listing publication / editorial allow-list check.
-// Keep derivatives out of the public path namespace and validate the original
-// on every request, including conditional requests and re-published listings.
-const profiles = [1080, 720];
-const keyFor = (path, size) => 'display/v1/' + size + '/' + path + '.webp';
-export const displayKeys = path => profiles.map(size => keyFor(path, size));
 
-export function selectSize(bytes, smallerBytes, budget) {
-  // If both versions fit, or neither does, keep the higher quality.
-  return budget > 0 && budget <= 200000 && bytes > budget &&
-    smallerBytes > 0 && smallerBytes <= budget ? 720 : 1080;
-}
+// Keep the existing keys so the entire published catalogue is warm on rollout.
+// Also remove legacy large copies when the owner deletes an original.
+const keyFor = (path, size = 720) => 'display/v1/' + size + '/' + path + '.webp';
+export const displayKeys = path => [keyFor(path), keyFor(path,1080)];
 
-async function resize(env, path, source, size, ctx) {
-  const original = await env.MEDIA.get('images/' + path, {onlyIf:{etagMatches:source.etag}});
+async function resize(env, path, source, ctx) {
+  const options = {onlyIf:{etagMatches:source.etag}};
+  // Recent uploads already have their validated orientation in R2. For older
+  // JPEGs without a display copy, inspect a bounded header on cache miss only.
+  let orientation = source.customMetadata?.orientation;
+  if (orientation !== 'portrait' && orientation !== 'landscape') {
+    const header = await env.MEDIA.get('images/'+path, {
+      ...options, range:{offset:0, length:Math.min(1048576,source.size)}
+    });
+    if (!header?.body) return null;
+    const {width,height} = validateJpeg(new Uint8Array(await header.arrayBuffer()),1048576,7680,4320);
+    orientation = height > width ? 'portrait' : 'landscape';
+  }
+  const original = await env.MEDIA.get('images/'+path,options);
   if (!original?.body) return null;
-  const portrait = source.portrait;
-  const longSide = size === 720 ? 1280 : 1920;
+  const portrait = orientation === 'portrait';
   const output = await env.IMAGES.input(original.body)
-    .transform({fit:'scale-down', width:portrait ? size : longSide, height:portrait ? longSide : size})
-    .output({format:'image/webp',quality:size === 720 ? 72 : 80});
+    .transform({fit:'scale-down', width:portrait ? 720 : 1280, height:portrait ? 1280 : 720})
+    .output({format:'image/webp',quality:72});
   const response = output.response();
   if (!response.ok || !response.headers.get('content-type')?.startsWith('image/webp')) return null;
   const bytes = await response.arrayBuffer();
   if (!bytes.byteLength) return null;
-  const key = keyFor(path,size);
-  const options = {httpMetadata:{contentType:'image/webp'},customMetadata:{source:source.etag}};
   if (env.STAGING_READ_ONLY !== '1') {
-    const write = env.MEDIA.put(key,bytes,options).catch(()=>null);
+    const write = env.MEDIA.put(keyFor(path),bytes,{
+      httpMetadata:{contentType:'image/webp'},customMetadata:{source:source.etag}
+    }).catch(()=>null);
     if (ctx?.waitUntil) ctx.waitUntil(write);
     else await write;
   }
   return {size:bytes.byteLength,body:bytes};
 }
 
-export async function displayPhoto(req, env, path, ctx) {
-  const url = new URL(req.url);
-  if (url.searchParams.get('web') !== '1' || req.headers.has('range') || !env.IMAGES) return null;
-  const budget = Number(url.searchParams.get('kb')) * 1000;
+// Prepare new uploads in the private bucket while the editor finishes saving.
+// A failed background job can be retried by the normal on-demand path.
+export function prepareUploadedPhoto(env, path, object, ctx) {
+  if (!ctx?.waitUntil || !env.IMAGES || env.STAGING_READ_ONLY==='1' || !object?.etag) return;
+  ctx.waitUntil(resize(env,path,object).catch(()=>null));
+}
+
+// Run only after the publication check, editorial allow-list or admin check.
+// Revalidate the original even on conditional requests. Serve a complete
+// WebP for image Range requests to avoid mixing JPEG and WebP byte ranges.
+export async function displayPhoto(req, env, path, ctx, {admin=false}={}) {
   const bucket = env.MEDIA;
-  const [source,full,small] = await Promise.all([
+  const key = keyFor(path);
+  const conditional = !admin && req.headers.get('if-none-match');
+  const [source, cached] = await Promise.all([
     bucket.head('images/'+path),
-    req.method==='GET' && !req.headers.has('if-none-match') ? bucket.get(keyFor(path,1080)) : bucket.head(keyFor(path,1080)),
-    budget > 0 && budget <= 200000 ? bucket.head(keyFor(path,720)) : null
+    req.method === 'HEAD' || conditional ? bucket.head(key) : bucket.get(key)
   ]);
-  const discard = obj => { if(obj?.body?.cancel) void obj.body.cancel().catch(()=>{}); };
-  if (!source?.etag) { discard(full); return null; }
-  let dimensions;
-  async function variant(size, cached) {
-    if (cached?.customMetadata?.source === source.etag) return cached;
-    discard(cached);
-    if (req.method === 'HEAD') return null;
-    if (!dimensions) {
-      // Bound header reads, even for 8K originals. Stream the actual image to Images.
-      const header=await bucket.get('images/'+path,{range:{offset:0,length:Math.min(1048576,source.size)},onlyIf:{etagMatches:source.etag}});
-      if (!header?.body) return null;
-      dimensions = validateJpeg(new Uint8Array(await header.arrayBuffer()), 1048576, 7680, 4320);
-      if (!dimensions) return null;
-    }
-    return resize(env,path,{etag:source.etag,portrait:dimensions.height>dimensions.width},size,ctx);
-  }
-  const large = await variant(1080,full);
-  if (!large) return null;
-  const smaller = budget>0 && budget<=200000 && large.size>budget
-    ? await variant(720,small).catch(()=>null) : null;
-  const size = selectSize(large.size,smaller?.size,budget);
-  if(size===720) discard(large);
-  const selected = size === 720 ? smaller : large;
-  const tag = 'W/"web-v1-' + size + '-' + source.etag + '"';
-  const headers = {'content-type':'image/webp','cache-control':'private, no-cache, must-revalidate, no-transform',
-    'x-content-type-options':'nosniff','etag':tag,'x-photo-profile':String(size)};
-  if ((req.headers.get('if-none-match')||'').split(',').some(t=>[tag,'*'].includes(t.trim())))
+  const valid = source?.etag && cached?.customMetadata?.source === source.etag;
+  if (!valid && cached?.body?.cancel) void cached.body.cancel().catch(()=>{});
+  if (!source?.etag) return null;
+  const tag = 'W/"web-v1-720-' + source.etag + '"';
+  const headers = {
+    'content-type':'image/webp','cache-control':admin ? 'private, no-store' : 'private, no-cache, must-revalidate, no-transform',
+    'x-content-type-options':'nosniff','etag':tag,'x-photo-profile':'720'
+  };
+  if (valid && conditional && conditional.split(',').some(v=>[tag,tag.slice(2),'*'].includes(v.trim())))
     return new Response(null,{status:304,headers});
-  headers['content-length'] = String(selected.size);
-  if (req.method === 'HEAD') return new Response(null,{headers});
-  const object = selected.body ? selected : await bucket.get(keyFor(path,size),{onlyIf:{etagMatches:selected.etag}});
-  if (!object?.body) return null;
-  return new Response(object.body,{headers});
+  let photo = cached;
+  if (!valid) {
+    if (req.method === 'HEAD' || !env.IMAGES) return null;
+    photo = await resize(env,path,source,ctx);
+  } else if (req.method === 'GET' && !photo.body) {
+    photo = await bucket.get(key,{onlyIf:{etagMatches:cached.etag}});
+    if (!photo?.body) return null;
+  }
+  if (!photo) return null;
+  headers['content-length'] = String(photo.size);
+  return new Response(req.method === 'HEAD' ? null : photo.body,{headers});
 }

@@ -1,3 +1,4 @@
+import {webImage} from './cloudflare/client.mjs';
 import {roomLabels} from './cloudflare/listing.mjs';
 import {cloudRoute} from './cloudflare/api.mjs';
 import {pruneListingActivity} from './cloudflare/listing-views.mjs';
@@ -14,12 +15,20 @@ const policyRoutes = new Set(['/privacy', '/terms', '/cookies', '/refunds']);
 const publicOrigin = 'https://phuketliving.cc.cd';
 const previousHostname = 'phuketliving.aleroy953.workers.dev';
 const propertyPath = /^\/property\/([a-f0-9-]{36})\/?$/i;
-function acceptsGzip(request){const encodings=request.cf?.clientAcceptEncoding ?? request.headers.get('accept-encoding') ?? '';return encodings.split(',').some(value=>/^\s*gzip\s*(?:;\s*q=(?:1(?:\.0+)?|0\.\d*[1-9]\d*))?\s*$/i.test(value));}
+function supportedEncodings(request) {
+  const header=request.cf?.clientAcceptEncoding ?? request.headers.get('accept-encoding') ?? '';
+  const quality={br:0,gzip:0};
+  for (const value of header.split(',')) {
+    const match=/^\s*(br|gzip)\s*(?:;\s*q=(0(?:\.\d{0,3})?|1(?:\.0{0,3})?))?\s*$/i.exec(value);
+    if (match) quality[match[1].toLowerCase()]=Number(match[2] ?? 1);
+  }
+  return quality;
+}
 const mime={html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',mjs:'text/javascript; charset=utf-8',js:'text/javascript; charset=utf-8',svg:'image/svg+xml',jpg:'image/jpeg',png:'image/png',webp:'image/webp',txt:'text/plain; charset=utf-8',json:'application/json',xml:'application/xml',bin:'application/octet-stream'};
 async function query(path,send){const res=await send(config.url+'/rest/v1/pl2_properties?'+path,{headers:{apikey:config.publicKey,Authorization:'Bearer '+config.anonToken}});if(!res.ok)throw Error('Property service unavailable');return res.json();}
 
 function meta(html,{title,description,url,photo}){return html.replace(/<title>[^<]*<\/title>/,`<title>${escapeHTML(title)}</title>`).replace(/<meta name="description" content="[^"]*">/,`<meta name="description" content="${escapeHTML(description)}">`).replace(/<meta property="og:title" content="[^"]*">/,`<meta property="og:title" content="${escapeHTML(title)}">`).replace(/<meta property="og:description" content="[^"]*">/,`<meta property="og:description" content="${escapeHTML(description)}">`).replace('</head>',`<link rel="canonical" href="${escapeHTML(url)}"><meta property="og:url" content="${escapeHTML(url)}"><meta property="og:site_name" content="Phuket Living"><meta name="twitter:card" content="summary_large_image">${photo?`<meta property="og:image" content="${escapeHTML(photo)}"><meta name="twitter:image" content="${escapeHTML(photo)}">`:''}</head>`);}
-const heroDisplay = '/phuket-coast-1080.webp';
+const heroDisplay = config.heroImage;
 const heroPreload = '<link rel="preload" as="image" href="' + heroDisplay + '" fetchpriority="high">';
 function hideHomepage(html) {
   return html.replace(heroPreload, '')
@@ -61,9 +70,11 @@ async function serveVideo(request, path, send) {
     return error(502);
   }
 }
-export function makeWorker(assets){
+export function makeWorker(assets,digests={}){
+const cssHref=digests['/styles.css'] ? '/styles.css?v='+digests['/styles.css'].slice(0,16) : '/styles.css';
 const tags=new Map();
 function assetETag(path,entry){
+  if (digests[path]) return 'W/"'+digests[path]+'"';
   if(!tags.has(path))tags.set(path,(async()=>{
     const bytes=typeof entry==='string'?new TextEncoder().encode(entry):entry instanceof Blob?await entry.arrayBuffer():entry;
     const digest=await crypto.subtle.digest('SHA-256',bytes);
@@ -99,13 +110,13 @@ if (db && u.hostname === previousHostname && ['GET', 'HEAD'].includes(request.me
 }
 if (db && ['/api/','/studio/api/','/images/','/videos/'].some(prefix=>route.startsWith(prefix)))return cloudRoute(request,env,ctx);
 if (db && route==='/admin')return Response.redirect(u.origin+'/studio',302);
-const image=path=>path ? u.origin+'/images/'+path.split('/').map(encodeURIComponent).join('/')+'?web=1' : '';
+const image=path=>path ? u.origin+webImage(path) : '';
 if(!['GET','HEAD'].includes(request.method))return new Response('Method not allowed',{status:405,headers:{...headers,Allow:'GET, HEAD'}});const send=env?.TEST_FETCH||fetch;const respond = (body, status = 200, type = 'text/html; charset=utf-8', extra = {}) => {
   if (env?.STAGING_READ_ONLY === '1' && type === mime.html) {
     if (!policyRoutes.has(route)) body = body.replace(/<script type="module" src="\/privacy-choices\.mjs(?:\?v=[a-f0-9]+)?"><\/script>/, '');
   }
   // Compress the HTML without enabling automatic scripts that bypass visitor consent.
-  const gzip = type === mime.html && status === 200 && typeof body==='string' && body.length>1024 && acceptsGzip(request);
+  const gzip = type === mime.html && status === 200 && typeof body==='string' && body.length>1024 && supportedEncodings(request).gzip>0;
   const output = request.method === 'HEAD' ? null :
     gzip ? new Blob([body]).stream().pipeThrough(new CompressionStream('gzip')) : body;
   return new Response(output, {
@@ -115,6 +126,18 @@ if(!['GET','HEAD'].includes(request.method))return new Response('Method not allo
       ...(env?.STAGING_READ_ONLY==='1'?{'x-robots-tag':'noindex, nofollow'}:{}), ...extra },
   });
 };
+// Avoid recompressing static content in a request. Keep transfer negotiation
+// separate from the public URL, including HEAD and identity-only requests.
+function precompressed(path,type,extra) {
+  const {br,gzip}=supportedEncodings(request);
+  const order=br>=gzip ? ['br','gzip'] : ['gzip','br'];
+  for (const encoding of order) {
+    if (!(encoding === 'br' ? br : gzip)) continue;
+    const packed=assets[encoding+':'+path];
+    if (packed) return respond(packed,200,type,{...extra,'content-encoding':encoding,vary:'Accept-Encoding'});
+  }
+  return null;
+}
 if (db && ['/phuket-living-hero.webp','/phuket-living-share.jpg'].includes(route)) {
   return Response.redirect(u.origin+config.heroImage,302);
 }
@@ -145,12 +168,13 @@ if (guide) {
   if (guide.path !== route) return Response.redirect(new URL(guide.path + u.search, u.origin), 308);
   try {
     const {rows: listings} = await search(db, {offer: 'rent', period: 'month', areas: guide.names, max: guide.max, limit: 12});
-    const page = renderRentalGuide(guide, listings, image, escapeHTML);
+    const page = renderRentalGuide(guide, listings, image, escapeHTML)
+      .replace('href="/styles.css"','href="'+cssHref+'"');
     return respond(meta(page, {
       title: guide.heading + ' | Phuket Living',
       description: guide.description,
       url: u.origin + guide.path,
-      photo: new URL(config.heroImage, u.origin).href,
+      photo: new URL(heroDisplay, u.origin).href,
     }));
   } catch (error) {
     console.error('Unable to load monthly rentals', error);
@@ -164,13 +188,15 @@ if(entry&&u.pathname!=='/index.html'&&u.pathname!=='/') {
   // Browser cache static artwork/unchanged textures; code must revalidate to
   // keep a newly deployed page and its JS/CSS compatible.
   const graphics=/^(image\/|application\/octet-stream)/.test(type);
-  const versioned=typeof entry==='string' && u.searchParams.get('v')===tag.slice(3,19);
+  const versioned=u.searchParams.get('v')===tag.slice(3,19);
   const cacheControl=versioned?'public, max-age=31536000, immutable':graphics?'public, max-age=900, must-revalidate, no-transform':'public, max-age=0, must-revalidate';
-  const extra={'cache-control':cacheControl,etag:tag};
+  const extra={'cache-control':cacheControl,etag:tag,...(graphics?{}:{vary:'Accept-Encoding'})};
   if((request.headers.get('if-none-match')||'').split(',').some(v=>v.trim()==='*'||v.trim().replace(/^W\//,'')===tag.replace(/^W\//,'')))
     return respond(null,304,type,extra);
-  const packed=acceptsGzip(request)&&assets['gzip:'+u.pathname];
-  if(packed)return respond(packed,200,type,{...extra,'content-encoding':'gzip',vary:'Accept-Encoding'});
+  if (!graphics) {
+    const packed=precompressed(route,type,extra);
+    if (packed) return packed;
+  }
   return respond(entry,200,type,extra);
 }
 const html=assets['/index.html'];if(!html)return respond('Website unavailable',503,mime.txt);
@@ -184,7 +210,11 @@ rendered=rendered.replace('</head>',`${imagePreload}<script type="application/ld
 rendered=rendered.replace('<main id="main" tabindex="-1">','<main id="main" tabindex="-1">'+content);return respond(rendered,200,mime.html,photo?{link:`<${photo}>; rel=preload; as=image; fetchpriority=high`}:{});
 }catch{return respond(meta(html,{title:'Phuket Living — Property connection unavailable',description:'Please try again or contact Phuket Living on WhatsApp.',url:u.origin+u.pathname}),503);}}
 if(!socialLanding&&!['/','/index.html','/admin','/studio','/studio/'].includes(u.pathname))return respond('<!doctype html><title>Page not found | Phuket Living</title><h1>Page not found</h1><a href="/">Return to Phuket Living</a>',404);
-let rendered = meta(html, {title: homepageTitle, description: homepageDescription, url: u.origin + '/', photo: new URL(config.heroImage, u.origin).href});
+if ((route==='/' || route==='/index.html') && u.origin===publicOrigin && env?.STAGING_READ_ONLY!=='1') {
+  const packed=precompressed('/',mime.html,{link:'<'+heroDisplay+'>; rel=preload; as=image; fetchpriority=high'});
+  if (packed) return packed;
+}
+let rendered = meta(html, {title: homepageTitle, description: homepageDescription, url: u.origin + '/', photo: new URL(heroDisplay, u.origin).href});
 if (['/admin','/studio','/studio/'].includes(route)) {
   rendered = rendered.replace('</head>', '<meta name="robots" content="noindex,nofollow"></head>');
 } else {
@@ -192,6 +222,6 @@ if (['/admin','/studio','/studio/'].includes(route)) {
     .replace('</head>', '<link rel="preload" as="fetch" href="/api/catalogue" crossorigin="anonymous" fetchpriority="low"></head>')
     .replace('<div id="hero-photo-credit"></div>', `<div id="hero-photo-credit">${heroPhotoCredit(config.heroImage)}</div>`);
 }
-return respond(rendered, 200, mime.html, route==='/'||route==='/index.html'?{link:`<${heroDisplay}>; rel=preload; as=image; fetchpriority=high`}:{});
+return respond(rendered, 200, mime.html, route==='/'||route==='/index.html'?{vary:'Accept-Encoding',link:`<${heroDisplay}>; rel=preload; as=image; fetchpriority=high`}:{});
 },async scheduled(_event,env){await pruneListingActivity(env);}};}
 

@@ -18,6 +18,10 @@ The staging Worker uses the same copied data with `STAGING_READ_ONLY=1`, which b
 
 The public site uses the Cloudflare Images binding to make WebP copies on demand. Originals stay in the private R2 bucket. Public requests must pass the listing visibility check and match the current source ETag. Deleting a photo also removes its display copies. Keep the Images binding in the Worker configuration when releasing. The original JPEG is the fallback on transformation errors.
 
-The default photo fits a 1920 × 1080 frame or its portrait equivalent. For browser-initiated gallery and card requests with a connection estimate at or below 10 Mbps, the client sends a rounded kilobyte budget for 200 ms after estimated latency and a margin. Only a 720p file that fits when the 1080p file would miss the budget is selected. This is an estimate. Preloaded covers and browsers without network estimates use the 1080p profile.
+Public listings, rental guides, gallery views, and discovery images use a single 720p WebP URL on all connections. The resize fits 1280 × 720 in landscape or 720 × 1280 in portrait, with no cropping or upscaling. A 4:5 flyer is 720 × 900. The homepage uses a 961 × 720 copy of the original coast photograph. The map textures are unchanged.
+
+After an admin upload, the Worker prepares the private 720p copy in the background. Dashboard thumbnails use that copy with admin authentication and no browser storage. Full admin previews and the original uploads remain available. Older 1080p copies are ignored until the corresponding listing photo is deleted.
+
+The build precompresses public homepage HTML, scripts and CSS with Brotli and gzip. Listing data remains dynamic. Content hashes version the shared styles and the map texture pack. Desktop cards request a second photo only on hover.
 
 The inbox flags inquiries 90 days after receipt for manual review. Check for more recent contact on other channels before counting 90 days from the last contact. Remove closed inquiries when no longer necessary, subject to ongoing obligations and claims. The site does not automatically delete customer messages.

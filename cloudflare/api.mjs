@@ -47,7 +47,7 @@ async function saveProperty(req,env,id) {
   }
   return json(await property(env.DB,id,true));
 }
-export async function adminRoute(req,env,tail,identity) {
+export async function adminRoute(req,env,tail,identity,ctx) {
   if(!identity)throw fail('Sign in as an administrator.',401);
   const {DB}=env,m=req.method;
   if(!['GET','HEAD'].includes(m)){
@@ -81,7 +81,11 @@ export async function adminRoute(req,env,tail,identity) {
   }
   if(action==='uploads')return upload(req,env,path);
   if(action==='images'&&photoPath(path)){
-    if(m==='PUT')return putPhoto(req,env,path);
+    if(m==='PUT')return putPhoto(req,env,path,ctx);
+    if((m==='GET'||m==='HEAD') && new URL(req.url).searchParams.get('web')==='720') {
+      const thumbnail=await displayPhoto(req,env,path,ctx,{admin:true}).catch(()=>null);
+      if(thumbnail)return thumbnail;
+    }
     if(m==='GET'||m==='HEAD')return mediaResponse(req,env.MEDIA,'images/'+path,false,{privateMedia:true});
   }
   if(action==='preview'&&validVideoPath(path)){
@@ -118,7 +122,7 @@ export async function adminRoute(req,env,tail,identity) {
 export async function cloudRoute(req,env,ctx) {
   const url=new URL(req.url),p=url.pathname,m=req.method;
   try {
-    if(p.startsWith('/studio/api/'))return await adminRoute(req,env,p.slice('/studio/api/'.length),await adminIdentity(req,env));
+    if(p.startsWith('/studio/api/'))return await adminRoute(req,env,p.slice('/studio/api/'.length),await adminIdentity(req,env),ctx);
     if(p.startsWith('/api/listing-views/'))return await listingViews(req,env,p.slice('/api/listing-views/'.length));
     if(p==='/api/search'&&m==='POST'){if(Number(req.headers.get('content-length'))>64000)throw fail('Search request too large.',413);return json(await search(env.DB,await req.json()));}
     if(p==='/api/submit'&&m==='POST'){
@@ -129,12 +133,16 @@ export async function cloudRoute(req,env,ctx) {
     if(p==='/api/catalogue'&&m==='GET'){
       const [facetRows,highlightRows,count,firstPage]=await env.DB.batch([
         env.DB.prepare("SELECT location,property_type,features,price,price_period,json_object('land_sqm',json_extract(details,'$.land_sqm'),'max_guests',json_extract(details,'$.max_guests'),'rental_term',json_extract(details,'$.rental_term'),'availability_confirmed_on',json_extract(details,'$.availability_confirmed_on'),'available_now',json_extract(details,'$.available_now')) AS details FROM pl2_properties WHERE status='published' LIMIT 1000"),
-        env.DB.prepare("SELECT * FROM pl2_properties WHERE status='published' ORDER BY featured DESC,created_at DESC LIMIT 12"),
+        env.DB.prepare("SELECT * FROM pl2_properties WHERE status='published' AND featured=1 ORDER BY created_at DESC,id ASC LIMIT 3"),
         env.DB.prepare("SELECT count(*) AS n FROM pl2_properties WHERE status='published'"),
         env.DB.prepare("SELECT * FROM pl2_properties WHERE status='published' ORDER BY created_at DESC,id ASC LIMIT 12")
       ]);
-      return json({facets:facetRows.results.map(publicListing),highlights:highlightRows.results.map(publicListing),
-        firstPage:{count:count.results[0].n,rows:firstPage.results.map(publicListing)}});
+      // The homepage shows at most three highlights. Reuse the newest homes
+      // when none are featured instead of fetching the first 12 twice.
+      const initialRows=firstPage.results.map(publicListing);
+      const highlights=highlightRows.results.length ? highlightRows.results.map(publicListing) : initialRows.slice(0,3);
+      return json({facets:facetRows.results.map(publicListing),highlights,
+        firstPage:{count:count.results[0].n,rows:initialRows}});
     }
     if(p==='/api/facets')return json((await env.DB.prepare("SELECT id,location,property_type,features,price,price_period,details FROM pl2_properties WHERE status='published' LIMIT 1000").all()).results.map(publicListing));
     if(p==='/api/highlights')return json((await env.DB.prepare("SELECT * FROM pl2_properties WHERE status='published' ORDER BY featured DESC,created_at DESC LIMIT 12").all()).results.map(publicListing));

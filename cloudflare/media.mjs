@@ -1,4 +1,5 @@
 import {validVideoPath,maxVideoBytes} from '../video.mjs';
+import {prepareUploadedPhoto} from './web-photos.mjs';
 import {validateJpeg} from '../backend/validation.mjs';
 const chunk=8*1024*1024;
 export const json=(value,status=200)=>Response.json(value,{status,headers:{'cache-control':'private, no-store','x-content-type-options':'nosniff'}});
@@ -74,7 +75,7 @@ export async function mediaResponse(request,bucket,key,video,{privateMedia=video
   }
   return response;
 }
-export async function putPhoto(req,env,path) {
+export async function putPhoto(req,env,path,ctx) {
   const size=Number(req.headers.get('content-length'));
   if(!photoPath(path)||!req.body||!Number.isSafeInteger(size)||size<12)throw fail('Choose a valid JPEG photo.');
   if(size>100_000_000)throw fail('Cloudflare allows up to 100 MB per photo upload.',413);
@@ -82,7 +83,7 @@ export async function putPhoto(req,env,path) {
   // Only inspect the bounded JPEG header, not the entire high-resolution body.
   const prefix=new Uint8Array(Math.min(size,1024*1024));
   const reader=req.clone().body.getReader();
-  let offset=0;
+  let offset=0,dimensions;
   try{
     while(offset<prefix.length){
       const {done,value}=await reader.read();
@@ -90,7 +91,7 @@ export async function putPhoto(req,env,path) {
       const part=value.subarray(0,prefix.length-offset);
       prefix.set(part,offset);offset+=part.length;
     }
-    validateJpeg(prefix.subarray(0,offset),100_000_000,7680,4320);
+    dimensions=validateJpeg(prefix.subarray(0,offset),100_000_000,7680,4320);
   }catch(error){throw fail(error.message);}
   finally{void reader.cancel().catch(()=>{});reader.releaseLock();}
 
@@ -99,9 +100,13 @@ export async function putPhoto(req,env,path) {
   const pump=req.body.pipeTo(stream.writable,{signal:controller.signal});
   pump.catch(()=>{});
   try{
-    const object=await env.MEDIA.put('images/'+path,stream.readable,{onlyIf:{etagDoesNotMatch:'*'},httpMetadata:{contentType:'image/jpeg'}});
+    const object=await env.MEDIA.put('images/'+path,stream.readable,{
+      onlyIf:{etagDoesNotMatch:'*'},httpMetadata:{contentType:'image/jpeg'},
+      customMetadata:{orientation:dimensions.height>dimensions.width?'portrait':'landscape'}
+    });
     if(!object)throw fail('That photo already exists.',409);
     await pump;
+    prepareUploadedPhoto(env,path,object,ctx);
     return json({ok:true});
   }finally{controller.abort();}
 }

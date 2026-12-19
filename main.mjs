@@ -133,7 +133,8 @@ function loadMap() {
   if (mapLoading) return;
   mapLoading = true;
 
-  const textures = fetch('/phuket-map-textures.bin', {priority:'high'})
+  const textureUrl = typeof __MAP_TEXTURE_URL__ === 'string' ? __MAP_TEXTURE_URL__ : '/phuket-map-textures.bin';
+  const textures = fetch(textureUrl, {priority:'high'})
     .then(async response => {
       if (!response.ok) throw new Error('Unable to load map textures');
       const pack = await response.blob();
@@ -154,11 +155,12 @@ function loadMap() {
     .then(({mountPhuketMap}) => mountPhuketMap(mapStage, textures))
     .catch(error => { console.error(error); $('#island-map-status').textContent = 'Map unavailable. Browse all Phuket areas below.'; });
 }
+if (location.hash === '#phuket-map' && !$('#home-page').hidden) loadMap();
 for (const link of $$('a[href="/#phuket-map"]')) {
   link.addEventListener('click', event => {
     if (modifiedClick(event)) return;
-    loadMap();
     if ($('#home-page').hidden || link.pathname !== location.pathname || link.search !== location.search) return;
+    loadMap();
     event.preventDefault();
     if (location.hash !== link.hash) history.pushState(history.state, '', link.hash);
     mapStage.focus({preventScroll:true});
@@ -231,13 +233,22 @@ const galleryPhotoObserver = typeof IntersectionObserver === 'undefined' ? null 
     }
   }, {rootMargin:'120px 0px'});
 
+// Don't spend bandwidth on invisible second shots of every desktop card.
+// Keep the cover visible until the hovered card's alternate has decoded.
 const cardHover = matchMedia('(hover: hover)');
-cardHover.addEventListener?.('change', event => {
-  if(event.matches) for(const selector of ['#results','#featured-results']) observeGalleryPhotos($(selector));
-});
+function loadHoverPhoto(event) {
+  if (!cardHover.matches || event.pointerType === 'touch') return;
+  const photo = event.target.closest('.property-card')?.querySelector('.second-photo[data-src]');
+  if (!photo) return;
+  photo.addEventListener('load', () => photo.classList.add('ready'), {once:true});
+  showGalleryPhoto(photo);
+}
+for (const grid of [$('#featured-results'), $('#results')]) {
+  grid.addEventListener('pointerover', loadHoverPhoto);
+}
 function observeGalleryPhotos(root) {
   for (const photo of root.querySelectorAll('img[data-src]')) {
-    if(photo.classList.contains('second-photo') && !cardHover.matches) continue;
+    if (photo.classList.contains('second-photo')) continue;
     if (galleryPhotoObserver) galleryPhotoObserver.observe(photo);
     else showGalleryPhoto(photo);
   }

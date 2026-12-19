@@ -41,6 +41,7 @@
 }
 
 .card-title { overflow-wrap: anywhere; }
+.property-card:hover .second-photo:not(.ready) { opacity: 0; }
 .card-price { font-variant-numeric: tabular-nums; }
 ::placeholder { color: var(--muted); opacity: 1; }
 
