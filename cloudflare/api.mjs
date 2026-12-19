@@ -5,6 +5,7 @@ import {adminIdentity} from './auth.mjs';
 import {validate} from './listing.mjs';
 import {validVideoPath} from '../video.mjs';
 import {submit} from './submission.mjs';
+import {listingViews} from './listing-views.mjs';
 const editorialPhotos = new Set(photoCredits.map(photo => 'branding/discovery-'+photo.key+'-20261117.jpg'));
 const idPattern=/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 async function cleanup(env,id,kind,paths) {
@@ -117,6 +118,7 @@ export async function cloudRoute(req,env,ctx) {
   const url=new URL(req.url),p=url.pathname,m=req.method;
   try {
     if(p.startsWith('/studio/api/'))return await adminRoute(req,env,p.slice('/studio/api/'.length),await adminIdentity(req,env));
+    if(p.startsWith('/api/listing-views/'))return await listingViews(req,env,p.slice('/api/listing-views/'.length));
     if(p==='/api/search'&&m==='POST'){if(Number(req.headers.get('content-length'))>64000)throw fail('Search request too large.',413);return json(await search(env.DB,await req.json()));}
     if(p==='/api/submit'&&m==='POST'){
       if(env.STAGING_READ_ONLY==='1')throw fail('This preview is read-only.',503);
@@ -139,4 +141,5 @@ export async function cloudRoute(req,env,ctx) {
     throw fail('Unknown endpoint.',404);
   }catch(e){return json({error:e.status?e.message:'Unable to complete the request. Please try again.'},e.status||500);}
 }
+
 

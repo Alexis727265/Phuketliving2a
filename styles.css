@@ -654,3 +654,10 @@ dialog.island-full[open] { animation: none; }
 #inbox-pagination[hidden] {
   display: none;
 }
+
+
+/* Listing activity uses real counts; the badge occupies no space without data. */
+.listing-activity[hidden]{display:none!important}
+.listing-activity:not([hidden]){display:inline-flex;align-items:center;gap:8px;width:fit-content;max-width:100%;margin:10px 0 0;padding:6px 12px;border:1px solid #d5ded2;border-radius:999px;background:#edf2e9;color:#214c40;font-size:13px;font-weight:650;line-height:1.4}
+.listing-activity::before{content:"";width:8px;height:8px;flex:none;border-radius:50%;background:#789481}
+.listing-activity[data-period="live"]::before{background:#268454;box-shadow:0 0 0 3px #26845422}

@@ -44,3 +44,13 @@ CREATE TABLE pl2_rate_events (
 );
 CREATE INDEX pl2_rate_time ON pl2_rate_events(created_at);
 CREATE TABLE video_uploads (path TEXT PRIMARY KEY NOT NULL, upload_id TEXT NOT NULL, bytes INTEGER NOT NULL CHECK(bytes BETWEEN 1 AND 100000000));
+
+
+CREATE TABLE IF NOT EXISTS pl2_listing_views (
+  listing_id TEXT NOT NULL REFERENCES pl2_properties(id) ON DELETE CASCADE,
+  viewer TEXT NOT NULL,
+  last_seen INTEGER NOT NULL,
+  PRIMARY KEY (listing_id, viewer)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS pl2_listing_views_expiry ON pl2_listing_views(last_seen);
+CREATE INDEX IF NOT EXISTS pl2_listing_views_recent ON pl2_listing_views(listing_id,last_seen);
