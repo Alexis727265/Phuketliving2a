@@ -747,3 +747,38 @@ test('catalogue returns three newest highlights when no published home is featur
   assert.deepEqual(result.highlights,result.firstPage.rows.slice(0,3));
   assert.equal(result.highlights[0].title,'Home 14');
 });
+
+test('public photo lookups overlap but cannot respond or transform on denied or failed checks',async()=>{
+  const path=randomUUID()+'/test.jpg',url='https://stage.invalid/images/'+path+'?web=720';
+  for(const state of ['published','pending','error']){
+    const {env}=harness();
+    const permission=Promise.withResolvers(), lookup=Promise.withResolvers();
+    let discarded=false,returned=false,transformed=false;
+    env.DB.prepare=()=>({bind:()=>({first:()=>permission.promise})});
+    env.MEDIA.head=async()=>({etag:'test'});
+    env.MEDIA.get=async()=>{
+      lookup.resolve();
+      const body=new ReadableStream({start(c){c.enqueue(new Uint8Array([42]));},cancel(){discarded=true;}});
+      return {customMetadata:{source:'test'},body,size:1};
+    };
+    env.IMAGES={input(){transformed=true;}};
+    const response=cloudRoute(new Request(url),env).then(res=>{returned=true;return res;});
+    await lookup.promise;
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(returned,false);
+    if(state==='error')permission.reject(new Error('D1 unavailable'));
+    else permission.resolve(state==='published'?{ok:1}:null);
+    const res=await response;
+    assert.equal(res.status,{published:200,pending:404,error:500}[state]);
+    assert.equal(discarded,state!=='published');
+    assert.equal(transformed,false);
+    if(state==='published') {
+      assert.equal(res.headers.get('x-photo-profile'),'720');
+      await res.body.cancel();
+    }else{
+      assert.equal(res.headers.has('x-photo-profile'),false);
+      assert.equal(res.headers.has('etag'),false);
+      assert.doesNotMatch(await res.text(),/D1 unavailable/);
+    }
+  }
+});

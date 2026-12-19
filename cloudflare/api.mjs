@@ -1,4 +1,4 @@
-import {displayKeys,displayPhoto} from './web-photos.mjs';
+import {displayKeys,displayPhoto,lookupDisplay,discardDisplay} from './web-photos.mjs';
 import {photoCredits} from '../discovery.mjs';
 import {property,rows,search,insert,encode,publicListing} from './store.mjs';
 import {json,fail,photoPath,mediaResponse,putPhoto,upload} from './media.mjs';
@@ -83,7 +83,8 @@ export async function adminRoute(req,env,tail,identity,ctx) {
   if(action==='images'&&photoPath(path)){
     if(m==='PUT')return putPhoto(req,env,path,ctx);
     if((m==='GET'||m==='HEAD') && new URL(req.url).searchParams.get('web')==='720') {
-      const thumbnail=await displayPhoto(req,env,path,ctx,{admin:true}).catch(()=>null);
+      const lookup=await lookupDisplay(req,env,path,{admin:true}).catch(()=>null);
+      const thumbnail=await displayPhoto(req,env,path,ctx,lookup).catch(()=>null);
       if(thumbnail)return thumbnail;
     }
     if(m==='GET'||m==='HEAD')return mediaResponse(req,env.MEDIA,'images/'+path,false,{privateMedia:true});
@@ -150,9 +151,20 @@ export async function cloudRoute(req,env,ctx) {
     if(p.startsWith('/images/')) {
       const path=decodeURIComponent(p.slice(8));
       const editorial=editorialPhotos.has(path);
-      if(!editorial && (!photoPath(path)||!await env.DB.prepare("SELECT 1 FROM pl2_properties WHERE id=? AND status='published' AND EXISTS (SELECT 1 FROM json_each(image_paths) WHERE value=?)").bind(path.split('/')[0],path).first()))throw fail('Photo unavailable.',404);
+      if(!editorial && !photoPath(path))throw fail('Photo unavailable.',404);
+      // Start the independent D1 check and private R2 lookup together. Even a
+      // cache hit, 304 or fallback must wait for a positive publication check.
+      const permission=editorial || env.DB.prepare("SELECT 1 FROM pl2_properties WHERE id=? AND status='published' AND EXISTS (SELECT 1 FROM json_each(image_paths) WHERE value=?)")
+        .bind(path.split('/')[0],path).first();
+      const [allowed,result]=await Promise.allSettled([permission,lookupDisplay(req,env,path)]);
+      const lookup=result.status==='fulfilled' ? result.value : null;
+      if(allowed.status==='rejected' || !allowed.value) {
+        discardDisplay(lookup);
+        if(allowed.status==='rejected')throw allowed.reason;
+        throw fail('Photo unavailable.',404);
+      }
       // A missing derivative or transformation outage must not break the listing.
-      const display=await displayPhoto(req,env,path,ctx).catch(()=>null);
+      const display=await displayPhoto(req,env,path,ctx,lookup).catch(()=>null);
       if(display)return display;
       if(editorial)return await mediaResponse(req,env.MEDIA,'images/'+path,false);
       return await mediaResponse(req,env.MEDIA,'images/'+path,false,{publicPhoto:true,ctx});

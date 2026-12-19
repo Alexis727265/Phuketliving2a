@@ -45,10 +45,9 @@ export function prepareUploadedPhoto(env, path, object, ctx) {
   ctx.waitUntil(resize(env,path,object).catch(()=>null));
 }
 
-// Run only after the publication check, editorial allow-list or admin check.
-// Revalidate the original even on conditional requests. Serve a complete
-// WebP for image Range requests to avoid mixing JPEG and WebP byte ranges.
-export async function displayPhoto(req, env, path, ctx, {admin=false}={}) {
+// Only open the stored WebP stream and inspect metadata here. Do not read
+// the original body, transform, write, or send anything until authorized.
+export async function lookupDisplay(req, env, path, {admin=false}={}) {
   const bucket = env.MEDIA;
   const key = keyFor(path);
   const conditional = !admin && req.headers.get('if-none-match');
@@ -56,8 +55,21 @@ export async function displayPhoto(req, env, path, ctx, {admin=false}={}) {
     bucket.head('images/'+path),
     req.method === 'HEAD' || conditional ? bucket.head(key) : bucket.get(key)
   ]);
+  return {source,cached,conditional,admin};
+}
+
+export function discardDisplay(lookup) {
+  const body=lookup?.cached?.body;
+  if (body?.cancel) void body.cancel().catch(()=>{});
+}
+
+// Only called after a successful visibility check, editorial allow-list or
+// admin check. Revalidate the source even for conditional requests.
+export async function displayPhoto(req, env, path, ctx, lookup) {
+  if (!lookup) return null;
+  const {source,cached,conditional,admin}=lookup;
   const valid = source?.etag && cached?.customMetadata?.source === source.etag;
-  if (!valid && cached?.body?.cancel) void cached.body.cancel().catch(()=>{});
+  if (!valid) discardDisplay(lookup);
   if (!source?.etag) return null;
   const tag = 'W/"web-v1-720-' + source.etag + '"';
   const headers = {
@@ -71,7 +83,7 @@ export async function displayPhoto(req, env, path, ctx, {admin=false}={}) {
     if (req.method === 'HEAD' || !env.IMAGES) return null;
     photo = await resize(env,path,source,ctx);
   } else if (req.method === 'GET' && !photo.body) {
-    photo = await bucket.get(key,{onlyIf:{etagMatches:cached.etag}});
+    photo = await env.MEDIA.get(keyFor(path),{onlyIf:{etagMatches:cached.etag}});
     if (!photo?.body) return null;
   }
   if (!photo) return null;
