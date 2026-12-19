@@ -7,6 +7,22 @@ export function decode(row) {
   for (const key of ['featured','is_read']) if (key in result) result[key] = Boolean(result[key]);
   return result;
 }
+// Only fields intentionally shown on listing pages may leave the admin API.
+// An internal note or new contact field must never leak via the JSON bootstrap.
+const publicFields = ['id','title','offer','property_type','location','price','price_period',
+  'bedrooms','bathrooms','size_sqm','features','description','image_paths','status','created_at',
+  'featured','updated_at','video_path'];
+const publicDetails = ['land_sqm','max_guests','minimum_duration','available_from',
+  'availability_confirmed_on','availability_notes','deposit_terms','electricity_terms','water_terms',
+  'pet_policy','other_terms','nearby_verified','map_url','furnishing','rental_term','available_now','photo_alt'];
+const pick = (value,fields) => Object.fromEntries(fields.filter(key=>Object.hasOwn(value,key)).map(key=>[key,value[key]]));
+export function publicListing(row) {
+  const listing=decode(row);
+  if (!listing) return null;
+  const data=pick(listing,publicFields);
+  if(listing.details) data.details=pick(listing.details,publicDetails);
+  return data;
+}
 export function encode(value) {
   if (typeof value === 'boolean') return Number(value);
   return value !== null && typeof value === 'object' ? JSON.stringify(value) : value;
@@ -16,7 +32,7 @@ export function insert(db,table,record) {
   return db.prepare('INSERT INTO '+table+' ('+keys.join(',')+') VALUES ('+keys.map(()=>'?').join(',')+')').bind(...Object.values(record).map(encode));
 }
 export const rows = async statement => (await statement.all()).results.map(decode);
-export const property = async (db,id,admin=false) => decode(await db.prepare('SELECT * FROM pl2_properties WHERE id=?'+(admin?'':" AND status='published'")).bind(id).first());
+export const property = async (db,id,admin=false) => (admin ? decode : publicListing)(await db.prepare('SELECT * FROM pl2_properties WHERE id=?'+(admin?'':" AND status='published'")).bind(id).first());
 
 export async function search(db,p) {
   const clauses = ["status='published'"], args = [];
@@ -49,5 +65,5 @@ export async function search(db,p) {
   const order=({'price-asc':'price ASC','price-desc':'price DESC'})[p.sort]||'created_at DESC';
   const limit=Math.max(1,Math.min(100,Number.parseInt(p.limit)||12)), page=Math.max(1,Math.min(100000,Number.parseInt(p.page)||1));
   const [count,list]=await db.batch([db.prepare('SELECT count(*) AS n'+where).bind(...args),db.prepare('SELECT *'+where+' ORDER BY '+order+',id ASC LIMIT ? OFFSET ?').bind(...args,limit,(page-1)*limit)]);
-  return {count:count.results[0].n,rows:list.results.map(decode)};
+  return {count:count.results[0].n,rows:list.results.map(publicListing)};
 }

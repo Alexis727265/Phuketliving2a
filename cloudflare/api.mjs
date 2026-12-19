@@ -1,5 +1,6 @@
+import {displayKeys,displayPhoto} from './web-photos.mjs';
 import {photoCredits} from '../discovery.mjs';
-import {property,rows,search,insert,encode,decode} from './store.mjs';
+import {property,rows,search,insert,encode,publicListing} from './store.mjs';
 import {json,fail,photoPath,mediaResponse,putPhoto,upload} from './media.mjs';
 import {adminIdentity} from './auth.mjs';
 import {validate} from './listing.mjs';
@@ -12,7 +13,7 @@ async function cleanup(env,id,kind,paths) {
   if(!['images','videos'].includes(kind)||!Array.isArray(paths)||paths.length>40||paths.some(p=>typeof p!=='string'||!p.startsWith(id+'/')||!(kind==='images'?photoPath(p):validVideoPath(p,id))))throw fail('Invalid media path.');
   const current=await property(env.DB,id,true);
   const unused=[...new Set(paths)].filter(p=>!(kind==='images'?current?.image_paths?.includes(p):current?.video_path===p));
-  if(unused.length)await env.MEDIA.delete(unused.map(p=>kind+'/'+p));
+  if(unused.length)await env.MEDIA.delete(unused.flatMap(p=>kind==='images' ? ['images/'+p,...displayKeys(p)] : ['videos/'+p]));
   if(kind==='videos')for(const path of unused){
     const state=await env.DB.prepare('SELECT upload_id FROM video_uploads WHERE path=?').bind(path).first();
     if(state){await env.MEDIA.resumeMultipartUpload('videos/'+path,state.upload_id).abort().catch(()=>{});await env.DB.prepare('DELETE FROM video_uploads WHERE path=?').bind(path).run();}
@@ -75,7 +76,7 @@ export async function adminRoute(req,env,tail,identity) {
         DB.prepare('SELECT id,name,email,message,created_at FROM pl2_messages ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?')
           .bind(pageSize, offset),
       ]);
-      return json({messages:listed.results.map(decode), total:count.results[0].total, page, pageSize});
+      return json({messages:listed.results, total:count.results[0].total, page, pageSize});
     }
   }
   if(action==='uploads')return upload(req,env,path);
@@ -132,16 +133,20 @@ export async function cloudRoute(req,env,ctx) {
         env.DB.prepare("SELECT count(*) AS n FROM pl2_properties WHERE status='published'"),
         env.DB.prepare("SELECT * FROM pl2_properties WHERE status='published' ORDER BY created_at DESC,id ASC LIMIT 12")
       ]);
-      return json({facets:facetRows.results.map(decode),highlights:highlightRows.results.map(decode),
-        firstPage:{count:count.results[0].n,rows:firstPage.results.map(decode)}});
+      return json({facets:facetRows.results.map(publicListing),highlights:highlightRows.results.map(publicListing),
+        firstPage:{count:count.results[0].n,rows:firstPage.results.map(publicListing)}});
     }
-    if(p==='/api/facets')return json(await rows(env.DB.prepare("SELECT id,location,property_type,features,price,price_period,details FROM pl2_properties WHERE status='published' LIMIT 1000")));
-    if(p==='/api/highlights')return json(await rows(env.DB.prepare("SELECT * FROM pl2_properties WHERE status='published' ORDER BY featured DESC,created_at DESC LIMIT 12")));
+    if(p==='/api/facets')return json((await env.DB.prepare("SELECT id,location,property_type,features,price,price_period,details FROM pl2_properties WHERE status='published' LIMIT 1000").all()).results.map(publicListing));
+    if(p==='/api/highlights')return json((await env.DB.prepare("SELECT * FROM pl2_properties WHERE status='published' ORDER BY featured DESC,created_at DESC LIMIT 12").all()).results.map(publicListing));
     if(p.startsWith('/api/properties/'))return json(await property(env.DB,p.slice(16)));
     if(p.startsWith('/images/')) {
       const path=decodeURIComponent(p.slice(8));
-      if(editorialPhotos.has(path))return await mediaResponse(req,env.MEDIA,'images/'+path,false);
-      if(!photoPath(path)||!await env.DB.prepare("SELECT 1 FROM pl2_properties WHERE id=? AND status='published' AND EXISTS (SELECT 1 FROM json_each(image_paths) WHERE value=?)").bind(path.split('/')[0],path).first())throw fail('Photo unavailable.',404);
+      const editorial=editorialPhotos.has(path);
+      if(!editorial && (!photoPath(path)||!await env.DB.prepare("SELECT 1 FROM pl2_properties WHERE id=? AND status='published' AND EXISTS (SELECT 1 FROM json_each(image_paths) WHERE value=?)").bind(path.split('/')[0],path).first()))throw fail('Photo unavailable.',404);
+      // A missing derivative or transformation outage must not break the listing.
+      const display=await displayPhoto(req,env,path,ctx).catch(()=>null);
+      if(display)return display;
+      if(editorial)return await mediaResponse(req,env.MEDIA,'images/'+path,false);
       return await mediaResponse(req,env.MEDIA,'images/'+path,false,{publicPhoto:true,ctx});
     }
     if(p.startsWith('/videos/')){

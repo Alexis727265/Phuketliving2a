@@ -15,7 +15,7 @@ function visitToken(id) {
 }
 export function viewText({period,count}={}) {
   if (!Number.isSafeInteger(count)||count<1) return '';
-  if (period==='live') return count+' '+(count===1?'visitor is':'visitors are')+' viewing this listing now';
+  if (period==='live') return count+' '+(count===1?'other page open':'other pages open')+' now · estimate';
   if (period==='hour') return count+' '+(count===1?'view':'views')+' in the past hour';
   if (period==='day') return count+' '+(count===1?'view':'views')+' in the past 24 hours';
   return '';

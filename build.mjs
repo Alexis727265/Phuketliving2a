@@ -26,13 +26,14 @@ await writeFile('dist/main.bundle.mjs',mainBundle);
 assets['/index.html']=assets['/index.html']
   .replace(/<link rel="modulepreload"[^>]*>/g,'')
   .replace('src="/main.mjs"','src="/main.bundle.mjs?v='+version(mainBundle)+'"')
+  .replace('src="/privacy-choices.mjs"', 'src="/privacy-choices.mjs?v='+version(assets['/privacy-choices.mjs'])+'"')
   .replace('href="/styles.css"','href="/styles.css?v='+version(assets['/styles.css'])+'"');
 await writeFile('dist/index.html',assets['/index.html']);
 const tus = (await readFile('node_modules/tus-js-client/dist/tus.min.js', 'utf8')).replace(/\n?\/\/# sourceMappingURL=.*$/, '');
 const tusModule = `const module = { exports: {} };\nconst exports = module.exports;\n${tus}\nexport const { Upload } = module.exports;\n`;
 assets['/tus.mjs'] = tusModule;
 await writeFile('dist/tus.mjs', tusModule);
-const binaryAssets = ['brand-mark.png', 'phuket-living-logo.webp', 'phuket-coast-maksim-romashkin.webp', 'phuket-terrain.png', 'phuket-surface.webp'];
+const binaryAssets = ['phuket-coast-1080.webp', 'brand-mark.png', 'phuket-living-logo.webp', 'phuket-coast-maksim-romashkin.webp', 'phuket-terrain.png', 'phuket-surface.webp'];
 const binaryModules = [`function lazyAsset(path, load) {
   let value;
   Object.defineProperty(assets,path,{enumerable:true,get(){return value ??= load();}});

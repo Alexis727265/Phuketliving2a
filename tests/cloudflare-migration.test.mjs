@@ -541,3 +541,101 @@ test('version-matched executable assets are immutable, stale versions revalidate
   assert.match(stale.headers.get('cache-control'),/max-age=0/);
   assert.equal(await stale.text(),js);
 });
+
+test('bilingual policy notices agree on the brand, identity, contact and manual review',()=>{
+  const policy = name=>readFileSync(new URL('../'+name+'.html',import.meta.url),'utf8');
+  for (const page of ['privacy','terms','cookies','refunds']) {
+    const html=policy(page);
+    assert.match(html,/id="thai" lang="th"/);
+    assert.equal(html.match(/datetime="2026-12-19"/g).length,2);
+  }
+  const privacy=policy('privacy');
+  assert.equal(privacy.match(/Vera Leroy/g).length,2);
+  assert.match(privacy,/90 days after the last contact/);
+  assert.match(privacy,/90 วันหลังติดต่อกันครั้งล่าสุด/);
+  assert.doesNotMatch(privacy,/Pa Klok|ป่าคลอก|Supabase/);
+  assert.match(policy('terms'),/independent real estate agent/);
+  assert.match(policy('terms'),/ไม่ได้จดทะเบียนจัดตั้งเป็นบริษัท/);
+  assert.match(policy('index'),/id="contact-notice">[^<>]*Vera Leroy/);
+});
+
+test('expired analytics credentials are removed on use and the beacon remains off',()=>{
+  let removed;
+  const page=runAnalytics({},{
+    getItem:()=>JSON.stringify({value:'allow',savedAt:Date.now()-181*86400000}),
+    removeItem:key=>{removed=key;}
+  });
+  assert.equal(removed,'phuket-living-analytics-v2');
+  assert.equal(page.appended.length,0);
+});
+
+test('private notes stay out of catalogue, search, listing and initial HTML',async()=>{
+  const {env,send}=harness();
+  const id=randomUUID();
+  await env.DB.prepare("INSERT INTO pl2_properties(id,title,location,description,offer,property_type,price,price_period,status,details) VALUES(?,?,?,?,?,?,?,?,?,?)")
+    .bind(id,'Villa','Kata','Beach','rent','Villa',30000,'month','published',JSON.stringify({owner_email:'private@example.invalid',internal_note:'internal only',furnishing:'Furnished'})).run();
+  const worker=makeWorker({'/index.html':readFileSync(new URL('../index.html',import.meta.url),'utf8')});
+  for(const reply of [await send('/api/catalogue'),await send('/api/facets'),await send('/api/highlights'),await send('/api/search',{method:'POST',body:'{}'}),await send('/api/properties/'+id),await worker.fetch(new Request('https://stage.invalid/property/'+id),env)]){
+    assert.equal(reply.status,200);
+    const body=await reply.text();
+    assert.match(body,/Furnished/);
+    assert.doesNotMatch(body,/private@example|internal only/);
+  }
+  assert.match(await (await send('/studio/api/properties/'+id)).text(),/private@example/);
+});
+
+test('720p only when the rounded network budget fits the smaller photo alone',async()=>{
+  const {selectSize}=await import('../cloudflare/web-photos.mjs');
+  const {webImage,photoBudget}=await import('../cloudflare/client.mjs');
+  assert.equal(photoBudget({downlink:5,rtt:80}),60);
+  assert.equal(photoBudget({downlink:1,rtt:250}),0);
+  assert.equal(photoBudget({downlink:45,rtt:25}),0);
+  assert.equal(webImage('a/one.jpg',{}),'/images/a/one.jpg?web=1');
+  assert.equal(webImage('a/one.jpg',{downlink:5,rtt:80}),'/images/a/one.jpg?web=1&kb=60');
+  assert.equal(selectSize(120000,59000,60000),720);
+  for (const b of [0,55000,120000,200000,Infinity,NaN]) assert.equal(selectSize(120000,59000,b),1080);
+});
+
+test('display WebPs handle portrait, reuse, revalidation, private drafts, failures and removal',async()=>{
+  const {env,objects,send}=harness();
+  const id=randomUUID(),path=id+'/one.jpg', url='/images/'+path+'?web=1';
+  const jpeg=Buffer.from([255,216,255,192,0,8,8,18,192,15,0,1,255,217]);
+  objects.set('images/'+path,jpeg);
+  const get=env.MEDIA.get,head=env.MEDIA.head,put=env.MEDIA.put;
+  const meta=new Map();
+  env.MEDIA.head=async key=>{const item=await head(key);return item&&{...item,etag:key,customMetadata:meta.get(key)};};
+  env.MEDIA.get=async(key,opts)=>{
+    const obj=await get(key,opts);
+    if(!obj)return null;
+    return {...obj,...await env.MEDIA.head(key),arrayBuffer:async()=>obj.body,body:new Blob([obj.body]).stream()};
+  };
+  env.MEDIA.put=async(key,body,opts)=>{meta.set(key,opts.customMetadata);return put(key,body);};
+  const sizes=[];
+  env.IMAGES={input(){return {transform(options){sizes.push(options);return this;},async output({format}){
+    return {response:()=>new Response(new Uint8Array(sizes.at(-1).width===1080?95000:42000),{headers:{'content-type':format}})};
+  }}}};
+  await env.DB.prepare("INSERT INTO pl2_properties(id,title,location,description,offer,property_type,price,price_period,status,image_paths) VALUES(?,?,?,?,?,?,?,?,?,?)")
+    .bind(id,'Villa','Kata','Beach','rent','Villa',30000,'month','published',JSON.stringify([path])).run();
+  const first=await send(url);
+  assert.equal(first.headers.get('content-type'),'image/webp');
+  assert.equal(first.headers.get('x-photo-profile'),'1080');
+  assert.equal((await first.arrayBuffer()).byteLength,95000);
+  const second=await send(url+'&kb=50');
+  assert.equal(second.headers.get('x-photo-profile'),'720');
+  assert.equal((await second.arrayBuffer()).byteLength,42000);
+  assert.equal((await send(url+'&kb=10')).headers.get('x-photo-profile'),'1080');
+  assert.deepEqual(sizes,[{fit:'scale-down',width:1080,height:1920},{fit:'scale-down',width:720,height:1280}]);
+  const cond={headers:{'if-none-match':first.headers.get('etag')}};
+  assert.equal((await send(url,cond)).status,304);
+  assert.deepEqual(Buffer.from(await (await send('/images/'+path)).arrayBuffer()),jpeg);
+  await env.DB.prepare("UPDATE pl2_properties SET status='pending' WHERE id=?").bind(id).run();
+  assert.equal((await send(url,cond)).status,404);
+  assert.equal((await send(url+'&kb=50')).status,404);
+  await env.DB.prepare("UPDATE pl2_properties SET status='published' WHERE id=?").bind(id).run();
+  meta.clear();
+  env.IMAGES.input=()=>{throw Error('Unavailable');};
+  assert.equal((await send(url)).headers.get('content-type'),'image/jpeg');
+  const result=await send('/studio/api/properties/'+id,{method:'DELETE',headers:{'x-phuket-admin':'1'}});
+  assert.equal(result.status,200);
+  assert.equal(objects.size,0);
+});

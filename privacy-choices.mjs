@@ -6,8 +6,12 @@ function allowsAnalytics() {
   try {
     const choice = JSON.parse(localStorage.getItem(preferenceKey));
     const age = Date.now() - choice?.savedAt;
-    return choice?.value === 'allow' && Number.isFinite(choice.savedAt)
-      && age >= 0 && age < preferenceDuration;
+    if (!choice) return false;
+    if (!Number.isFinite(choice.savedAt) || age < 0 || age >= preferenceDuration) {
+      localStorage.removeItem(preferenceKey);
+      return false;
+    }
+    return choice.value === 'allow';
   } catch {
     return false;
   }

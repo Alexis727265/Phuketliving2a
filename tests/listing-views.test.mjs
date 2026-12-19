@@ -63,7 +63,7 @@ test('expired presence is not included and a later visitor prunes it; aggregate 
 });
 test('labels use strict priority and honestly distinguish visitors and views',()=>{
   assert.deepEqual(chooseViewCount({live:1,hour:3,day:5}),{period:'live',count:1});
-  assert.equal(viewText({period:'live',count:1}),'1 visitor is viewing this listing now');
+  assert.equal(viewText({period:'live',count:1}),'1 other page open now · estimate');
   assert.equal(viewText({period:'hour',count:3}),'3 views in the past hour');
   assert.equal(viewText({period:'day',count:7}),'7 views in the past 24 hours');
   assert.equal(viewText({period:null,count:0}),'');

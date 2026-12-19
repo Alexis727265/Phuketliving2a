@@ -49,6 +49,7 @@ function setupInbox(mount) {
         return `<article class="admin-message">
           <strong>${esc(message.name)}</strong>
           <p>${esc(message.email)} · <time datetime="${esc(message.created_at)}">${esc(received.toLocaleDateString('en-GB'))}</time></p>
+          ${Date.now() - received.getTime() >= 90 * 86400000 ? '<p><strong>Review retention</strong> · Check the last contact, including replies outside this inbox. After 90 days, delete closed inquiries unless a continuing purpose or legal duty requires retention.</p>' : ''}
           <p class="admin-message-text">${esc(message.message)}</p>
           <button class="btn outline small" type="button" data-delete-message="${esc(message.id)}">Delete enquiry</button>
         </article>`;

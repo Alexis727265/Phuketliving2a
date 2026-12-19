@@ -19,7 +19,8 @@ const mime={html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',mjs:'t
 async function query(path,send){const res=await send(config.url+'/rest/v1/pl2_properties?'+path,{headers:{apikey:config.publicKey,Authorization:'Bearer '+config.anonToken}});if(!res.ok)throw Error('Property service unavailable');return res.json();}
 
 function meta(html,{title,description,url,photo}){return html.replace(/<title>[^<]*<\/title>/,`<title>${escapeHTML(title)}</title>`).replace(/<meta name="description" content="[^"]*">/,`<meta name="description" content="${escapeHTML(description)}">`).replace(/<meta property="og:title" content="[^"]*">/,`<meta property="og:title" content="${escapeHTML(title)}">`).replace(/<meta property="og:description" content="[^"]*">/,`<meta property="og:description" content="${escapeHTML(description)}">`).replace('</head>',`<link rel="canonical" href="${escapeHTML(url)}"><meta property="og:url" content="${escapeHTML(url)}"><meta property="og:site_name" content="Phuket Living"><meta name="twitter:card" content="summary_large_image">${photo?`<meta property="og:image" content="${escapeHTML(photo)}"><meta name="twitter:image" content="${escapeHTML(photo)}">`:''}</head>`);}
-const heroPreload = '<link rel="preload" as="image" href="' + config.heroImage + '" fetchpriority="high">';
+const heroDisplay = '/phuket-coast-1080.webp';
+const heroPreload = '<link rel="preload" as="image" href="' + heroDisplay + '" fetchpriority="high">';
 function hideHomepage(html) {
   return html.replace(heroPreload, '')
     .replace('class="hero-photo-element" src=', 'class="hero-photo-element" data-src=')
@@ -98,10 +99,10 @@ if (db && u.hostname === previousHostname && ['GET', 'HEAD'].includes(request.me
 }
 if (db && ['/api/','/studio/api/','/images/','/videos/'].some(prefix=>route.startsWith(prefix)))return cloudRoute(request,env,ctx);
 if (db && route==='/admin')return Response.redirect(u.origin+'/studio',302);
-const image=path=>path ? u.origin+'/images/'+path.split('/').map(encodeURIComponent).join('/') : '';
+const image=path=>path ? u.origin+'/images/'+path.split('/').map(encodeURIComponent).join('/')+'?web=1' : '';
 if(!['GET','HEAD'].includes(request.method))return new Response('Method not allowed',{status:405,headers:{...headers,Allow:'GET, HEAD'}});const send=env?.TEST_FETCH||fetch;const respond = (body, status = 200, type = 'text/html; charset=utf-8', extra = {}) => {
   if (env?.STAGING_READ_ONLY === '1' && type === mime.html) {
-    if (!policyRoutes.has(route)) body = body.replace('<script type="module" src="/privacy-choices.mjs"></script>', '');
+    if (!policyRoutes.has(route)) body = body.replace(/<script type="module" src="\/privacy-choices\.mjs(?:\?v=[a-f0-9]+)?"><\/script>/, '');
   }
   // Compress the HTML without enabling automatic scripts that bypass visitor consent.
   const gzip = type === mime.html && status === 200 && typeof body==='string' && body.length>1024 && acceptsGzip(request);
@@ -188,8 +189,9 @@ if (['/admin','/studio','/studio/'].includes(route)) {
   rendered = rendered.replace('</head>', '<meta name="robots" content="noindex,nofollow"></head>');
 } else {
   rendered = rendered.replace(/<script type="module" src="[^"]*\/main(?:\.bundle)?\.mjs(?:\?v=[a-f0-9]+)?">/, tag=>tag.replace('>', ' fetchpriority="low">'))
+    .replace('</head>', '<link rel="preload" as="fetch" href="/api/catalogue" crossorigin="anonymous" fetchpriority="low"></head>')
     .replace('<div id="hero-photo-credit"></div>', `<div id="hero-photo-credit">${heroPhotoCredit(config.heroImage)}</div>`);
 }
-return respond(rendered, 200, mime.html, route==='/'||route==='/index.html'?{link:`<${config.heroImage}>; rel=preload; as=image; fetchpriority=high`}:{});
+return respond(rendered, 200, mime.html, route==='/'||route==='/index.html'?{link:`<${heroDisplay}>; rel=preload; as=image; fetchpriority=high`}:{});
 },async scheduled(_event,env){await pruneListingActivity(env);}};}
 
