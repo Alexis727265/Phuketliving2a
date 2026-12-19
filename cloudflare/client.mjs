@@ -40,6 +40,7 @@ export function createApi(send = globalThis.fetch) {
     isLoggedIn() { return loggedIn; },
     logout() { loggedIn = false; location.assign('/cdn-cgi/access/logout'); },
     search(params, {signal} = {}) { return call('search', {method:'POST', data:params, signal}); },
+    catalogue() { return call('catalogue'); },
     facets() { return call('facets'); },
     highlights() { return call('highlights'); },
     get(id, {admin = false} = {}) { return admin ? manage(rowPath(id)) : call(rowPath(id)); },
@@ -99,3 +100,4 @@ export function createApi(send = globalThis.fetch) {
     },
   };
 }
+

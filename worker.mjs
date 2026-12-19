@@ -1,5 +1,6 @@
 import {roomLabels} from './cloudflare/listing.mjs';
 import {cloudRoute} from './cloudflare/api.mjs';
+import {pruneListingActivity} from './cloudflare/listing-views.mjs';
 import {property, search} from './cloudflare/store.mjs';
 import {priceOnRequest,displayPrice,displayPeriod} from './pricing.mjs';
 import {config} from './config.mjs';
@@ -13,6 +14,7 @@ const policyRoutes = new Set(['/privacy', '/terms', '/cookies', '/refunds']);
 const publicOrigin = 'https://phuketliving.cc.cd';
 const previousHostname = 'phuketliving.aleroy953.workers.dev';
 const propertyPath = /^\/property\/([a-f0-9-]{36})\/?$/i;
+function acceptsGzip(request){const encodings=request.cf?.clientAcceptEncoding ?? request.headers.get('accept-encoding') ?? '';return encodings.split(',').some(value=>/^\s*gzip\s*(?:;\s*q=(?:1(?:\.0+)?|0\.\d*[1-9]\d*))?\s*$/i.test(value));}
 const mime={html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',mjs:'text/javascript; charset=utf-8',js:'text/javascript; charset=utf-8',svg:'image/svg+xml',jpg:'image/jpeg',png:'image/png',webp:'image/webp',txt:'text/plain; charset=utf-8',json:'application/json',xml:'application/xml',bin:'application/octet-stream'};
 async function query(path,send){const res=await send(config.url+'/rest/v1/pl2_properties?'+path,{headers:{apikey:config.publicKey,Authorization:'Bearer '+config.anonToken}});if(!res.ok)throw Error('Property service unavailable');return res.json();}
 
@@ -102,9 +104,7 @@ if(!['GET','HEAD'].includes(request.method))return new Response('Method not allo
     if (!policyRoutes.has(route)) body = body.replace('<script type="module" src="/privacy-choices.mjs"></script>', '');
   }
   // Compress the HTML without enabling automatic scripts that bypass visitor consent.
-  const encodings = request.cf?.clientAcceptEncoding ?? request.headers.get('accept-encoding') ?? '';
-  const gzip = type === mime.html && status === 200 && (pathId || route === '/' || route === '/index.html') &&
-    encodings.split(',').some(value => /^\s*gzip\s*(?:;\s*q=(?:1(?:\.0+)?|0\.\d*[1-9]\d*))?\s*$/i.test(value));
+  const gzip = type === mime.html && status === 200 && typeof body==='string' && body.length>1024 && acceptsGzip(request);
   const output = request.method === 'HEAD' ? null :
     gzip ? new Blob([body]).stream().pipeThrough(new CompressionStream('gzip')) : body;
   return new Response(output, {
@@ -163,10 +163,13 @@ if(entry&&u.pathname!=='/index.html'&&u.pathname!=='/') {
   // Browser cache static artwork/unchanged textures; code must revalidate to
   // keep a newly deployed page and its JS/CSS compatible.
   const graphics=/^(image\/|application\/octet-stream)/.test(type);
-  const cacheControl=graphics?'public, max-age=900, must-revalidate, no-transform':'public, max-age=0, must-revalidate';
+  const versioned=typeof entry==='string' && u.searchParams.get('v')===tag.slice(3,19);
+  const cacheControl=versioned?'public, max-age=31536000, immutable':graphics?'public, max-age=900, must-revalidate, no-transform':'public, max-age=0, must-revalidate';
   const extra={'cache-control':cacheControl,etag:tag};
   if((request.headers.get('if-none-match')||'').split(',').some(v=>v.trim()==='*'||v.trim().replace(/^W\//,'')===tag.replace(/^W\//,'')))
     return respond(null,304,type,extra);
+  const packed=acceptsGzip(request)&&assets['gzip:'+u.pathname];
+  if(packed)return respond(packed,200,type,{...extra,'content-encoding':'gzip',vary:'Accept-Encoding'});
   return respond(entry,200,type,extra);
 }
 const html=assets['/index.html'];if(!html)return respond('Website unavailable',503,mime.txt);
@@ -184,8 +187,9 @@ let rendered = meta(html, {title: homepageTitle, description: homepageDescriptio
 if (['/admin','/studio','/studio/'].includes(route)) {
   rendered = rendered.replace('</head>', '<meta name="robots" content="noindex,nofollow"></head>');
 } else {
-  rendered = rendered.replace('<script type="module" src="/main.mjs">', '<script type="module" src="/main.mjs" fetchpriority="low">')
+  rendered = rendered.replace(/<script type="module" src="[^"]*\/main(?:\.bundle)?\.mjs(?:\?v=[a-f0-9]+)?">/, tag=>tag.replace('>', ' fetchpriority="low">'))
     .replace('<div id="hero-photo-credit"></div>', `<div id="hero-photo-credit">${heroPhotoCredit(config.heroImage)}</div>`);
 }
 return respond(rendered, 200, mime.html, route==='/'||route==='/index.html'?{link:`<${config.heroImage}>; rel=preload; as=image; fetchpriority=high`}:{});
-}};}
+},async scheduled(_event,env){await pruneListingActivity(env);}};}
+

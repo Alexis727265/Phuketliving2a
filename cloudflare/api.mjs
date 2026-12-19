@@ -125,6 +125,16 @@ export async function cloudRoute(req,env,ctx) {
       return await submit(req,env);
     }
     if(!['GET','HEAD'].includes(m))throw fail('Method not allowed.',405);
+    if(p==='/api/catalogue'&&m==='GET'){
+      const [facetRows,highlightRows,count,firstPage]=await env.DB.batch([
+        env.DB.prepare("SELECT location,property_type,features,price,price_period,json_object('land_sqm',json_extract(details,'$.land_sqm'),'max_guests',json_extract(details,'$.max_guests'),'rental_term',json_extract(details,'$.rental_term'),'availability_confirmed_on',json_extract(details,'$.availability_confirmed_on'),'available_now',json_extract(details,'$.available_now')) AS details FROM pl2_properties WHERE status='published' LIMIT 1000"),
+        env.DB.prepare("SELECT * FROM pl2_properties WHERE status='published' ORDER BY featured DESC,created_at DESC LIMIT 12"),
+        env.DB.prepare("SELECT count(*) AS n FROM pl2_properties WHERE status='published'"),
+        env.DB.prepare("SELECT * FROM pl2_properties WHERE status='published' ORDER BY created_at DESC,id ASC LIMIT 12")
+      ]);
+      return json({facets:facetRows.results.map(decode),highlights:highlightRows.results.map(decode),
+        firstPage:{count:count.results[0].n,rows:firstPage.results.map(decode)}});
+    }
     if(p==='/api/facets')return json(await rows(env.DB.prepare("SELECT id,location,property_type,features,price,price_period,details FROM pl2_properties WHERE status='published' LIMIT 1000")));
     if(p==='/api/highlights')return json(await rows(env.DB.prepare("SELECT * FROM pl2_properties WHERE status='published' ORDER BY featured DESC,created_at DESC LIMIT 12")));
     if(p.startsWith('/api/properties/'))return json(await property(env.DB,p.slice(16)));

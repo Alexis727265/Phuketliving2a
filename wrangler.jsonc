@@ -4,6 +4,7 @@
   "main": "release/worker.mjs",
   "compatibility_date": "2026-11-17",
   "workers_dev": true,
+  "triggers": { "crons": ["*/15 * * * *"] },
   "build": {
     "command": "node build.mjs"
   },
@@ -29,3 +30,4 @@
     "ACCESS_AUD": "7c8caffd8612cbe0feeafb924ca2fd8cfbbec1d4e53f2b51b794fd32724c26fb"
   }
 }
+

@@ -508,3 +508,36 @@ test('public image edge cache serves identical bytes, but drafts cannot use cach
     assert.equal((await cloudRoute(new Request(url),env,ctx)).status,404);
   }finally{if(original===undefined)delete globalThis.caches;else globalThis.caches=original;}
 });
+
+
+test('one catalogue bootstrap returns public facets, featured listings and equivalent default search',async()=>{
+  const {env,send}=harness();
+  for(const [title,status,featured] of [['First','published',0],['Featured','published',1],['Private','pending',1]]){
+    await env.DB.prepare("INSERT INTO pl2_properties(id,title,location,description,offer,property_type,price,price_period,status,featured,details) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+      .bind(randomUUID(),title,'Rawai','Test','rent','Villa',30000,'month',status,featured,JSON.stringify({land_sqm:100,max_guests:2,other_terms:'irrelevant'})).run();
+  }
+  const result=await (await send('/api/catalogue')).json();
+  assert.equal(result.facets.length,2);
+  assert.equal(result.facets[0].details.land_sqm,100);
+  assert.equal(result.facets[0].details.other_terms,undefined);
+  assert.equal(result.highlights[0].title,'Featured');
+  const defaults=await (await send('/api/search',{method:'POST',body:'{}'})).json();
+  assert.deepEqual(result.firstPage,defaults);
+  assert.ok(!JSON.stringify(result).includes('Private'));
+});
+
+test('version-matched executable assets are immutable, stale versions revalidate, gzip preserves bytes',async()=>{
+  const {createHash}=await import('node:crypto');
+  const {gzipSync,gunzipSync}=await import('node:zlib');
+  const js='export const test = "hello";';
+  const version=createHash('sha256').update(js).digest('hex').slice(0,16);
+  const worker=makeWorker({'/main.bundle.mjs':js,'gzip:/main.bundle.mjs':gzipSync(js)});
+  const url='https://stage.invalid/main.bundle.mjs';
+  const response=await worker.fetch(new Request(url+'?v='+version,{headers:{'accept-encoding':'gzip'}}),{});
+  assert.match(response.headers.get('cache-control'),/immutable/);
+  assert.equal(response.headers.get('content-encoding'),'gzip');
+  assert.equal(gunzipSync(Buffer.from(await response.arrayBuffer())).toString(),js);
+  const stale=await worker.fetch(new Request(url+'?v=old'),{});
+  assert.match(stale.headers.get('cache-control'),/max-age=0/);
+  assert.equal(await stale.text(),js);
+});
