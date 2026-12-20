@@ -3,8 +3,9 @@ import {validVideoPath,validateVideoFile} from '../video.mjs';
 export const imageUrl = (path, {admin = false} = {}) => path
   ? (admin ? '/studio/api/images/' : '/images/')+path.split('/').map(encodeURIComponent).join('/')
   : '';
-// One stable URL lets cards, preloads, the gallery and shared pages reuse the same file.
+// Cards, preloads and inline photos share a URL. Only the open lightbox opts in to 1080p.
 export const webImage = (path,options) => path ? imageUrl(path,options)+'?web=720' : '';
+export const fullscreenImage = path => path ? imageUrl(path)+'?web=1080' : '';
 const chunkSize = 8 * 1024 * 1024;
 export function createApi(send = globalThis.fetch) {
   let loggedIn = false;

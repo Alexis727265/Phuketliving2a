@@ -1,11 +1,10 @@
 import {validateJpeg} from '../backend/validation.mjs';
 
-// Keep the existing keys so the entire published catalogue is warm on rollout.
-// Also remove legacy large copies when the owner deletes an original.
+// Reuse existing copies of both sizes and delete them with their source.
 const keyFor = (path, size = 720) => 'display/v1/' + size + '/' + path + '.webp';
 export const displayKeys = path => [keyFor(path), keyFor(path,1080)];
 
-async function resize(env, path, source, ctx) {
+async function resize(env, path, source, ctx, profile=720) {
   const options = {onlyIf:{etagMatches:source.etag}};
   // Recent uploads already have their validated orientation in R2. For older
   // JPEGs without a display copy, inspect a bounded header on cache miss only.
@@ -21,15 +20,16 @@ async function resize(env, path, source, ctx) {
   const original = await env.MEDIA.get('images/'+path,options);
   if (!original?.body) return null;
   const portrait = orientation === 'portrait';
+  const longSide = profile === 1080 ? 1920 : 1280;
   const output = await env.IMAGES.input(original.body)
-    .transform({fit:'scale-down', width:portrait ? 720 : 1280, height:portrait ? 1280 : 720})
-    .output({format:'image/webp',quality:72});
+    .transform({fit:'scale-down', width:portrait ? profile : longSide, height:portrait ? longSide : profile})
+    .output({format:'image/webp',quality:profile === 1080 ? 80 : 72});
   const response = output.response();
   if (!response.ok || !response.headers.get('content-type')?.startsWith('image/webp')) return null;
   const bytes = await response.arrayBuffer();
   if (!bytes.byteLength) return null;
   if (env.STAGING_READ_ONLY !== '1') {
-    const write = env.MEDIA.put(keyFor(path),bytes,{
+    const write = env.MEDIA.put(keyFor(path,profile),bytes,{
       httpMetadata:{contentType:'image/webp'},customMetadata:{source:source.etag}
     }).catch(()=>null);
     if (ctx?.waitUntil) ctx.waitUntil(write);
@@ -47,15 +47,15 @@ export function prepareUploadedPhoto(env, path, object, ctx) {
 
 // Only open the stored WebP stream and inspect metadata here. Do not read
 // the original body, transform, write, or send anything until authorized.
-export async function lookupDisplay(req, env, path, {admin=false}={}) {
+export async function lookupDisplay(req, env, path, {admin=false,profile=720}={}) {
   const bucket = env.MEDIA;
-  const key = keyFor(path);
+  const key = keyFor(path,profile);
   const conditional = !admin && req.headers.get('if-none-match');
   const [source, cached] = await Promise.all([
     bucket.head('images/'+path),
     req.method === 'HEAD' || conditional ? bucket.head(key) : bucket.get(key)
   ]);
-  return {source,cached,conditional,admin};
+  return {source,cached,conditional,admin,profile};
 }
 
 export function discardDisplay(lookup) {
@@ -67,23 +67,23 @@ export function discardDisplay(lookup) {
 // admin check. Revalidate the source even for conditional requests.
 export async function displayPhoto(req, env, path, ctx, lookup) {
   if (!lookup) return null;
-  const {source,cached,conditional,admin}=lookup;
+  const {source,cached,conditional,admin,profile}=lookup;
   const valid = source?.etag && cached?.customMetadata?.source === source.etag;
   if (!valid) discardDisplay(lookup);
   if (!source?.etag) return null;
-  const tag = 'W/"web-v1-720-' + source.etag + '"';
+  const tag = 'W/"web-v1-' + profile + '-' + source.etag + '"';
   const headers = {
     'content-type':'image/webp','cache-control':admin ? 'private, no-store' : 'private, no-cache, must-revalidate, no-transform',
-    'x-content-type-options':'nosniff','etag':tag,'x-photo-profile':'720'
+    'x-content-type-options':'nosniff','etag':tag,'x-photo-profile':String(profile)
   };
   if (valid && conditional && conditional.split(',').some(v=>[tag,tag.slice(2),'*'].includes(v.trim())))
     return new Response(null,{status:304,headers});
   let photo = cached;
   if (!valid) {
     if (req.method === 'HEAD' || !env.IMAGES) return null;
-    photo = await resize(env,path,source,ctx);
+    photo = await resize(env,path,source,ctx,profile);
   } else if (req.method === 'GET' && !photo.body) {
-    photo = await env.MEDIA.get(keyFor(path),{onlyIf:{etagMatches:cached.etag}});
+    photo = await env.MEDIA.get(keyFor(path,profile),{onlyIf:{etagMatches:cached.etag}});
     if (!photo?.body) return null;
   }
   if (!photo) return null;

@@ -156,7 +156,8 @@ export async function cloudRoute(req,env,ctx) {
       // cache hit, 304 or fallback must wait for a positive publication check.
       const permission=editorial || env.DB.prepare("SELECT 1 FROM pl2_properties WHERE id=? AND status='published' AND EXISTS (SELECT 1 FROM json_each(image_paths) WHERE value=?)")
         .bind(path.split('/')[0],path).first();
-      const [allowed,result]=await Promise.allSettled([permission,lookupDisplay(req,env,path)]);
+      const profile=!editorial && url.searchParams.get('web')==='1080' ? 1080 : 720;
+      const [allowed,result]=await Promise.allSettled([permission,lookupDisplay(req,env,path,{profile})]);
       const lookup=result.status==='fulfilled' ? result.value : null;
       if(allowed.status==='rejected' || !allowed.value) {
         discardDisplay(lookup);
@@ -166,6 +167,12 @@ export async function cloudRoute(req,env,ctx) {
       // A missing derivative or transformation outage must not break the listing.
       const display=await displayPhoto(req,env,path,ctx,lookup).catch(()=>null);
       if(display)return display;
+      // A missing fullscreen copy should fall back to the small WebP before the original JPEG.
+      if(profile===1080){
+        const small=await lookupDisplay(req,env,path).catch(()=>null);
+        const preview=await displayPhoto(req,env,path,ctx,small).catch(()=>null);
+        if(preview)return preview;
+      }
       if(editorial)return await mediaResponse(req,env.MEDIA,'images/'+path,false);
       return await mediaResponse(req,env.MEDIA,'images/'+path,false,{publicPhoto:true,ctx});
     }

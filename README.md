@@ -18,9 +18,9 @@ The staging Worker uses the same copied data with `STAGING_READ_ONLY=1`, which b
 
 The public site uses the Cloudflare Images binding to make WebP copies on demand. Originals stay in the private R2 bucket. Public requests must pass the listing visibility check and match the current source ETag. Deleting a photo also removes its display copies. Keep the Images binding in the Worker configuration when releasing. The original JPEG is the fallback on transformation errors.
 
-Public listings, rental guides, gallery views, and discovery images use a single 720p WebP URL on all connections. The resize fits 1280 × 720 in landscape or 720 × 1280 in portrait, with no cropping or upscaling. A 4:5 flyer is 720 × 900. The homepage uses a 961 × 720 copy of the original coast photograph. The map textures are unchanged.
+Cards, rental guides, inline listing photos, shared links and discovery images use the same 720p WebP URL on all connections. Opening a photo in the fullscreen gallery requests `?web=1080` only for that photo. The viewer reuses a loaded thumbnail while the larger file loads. Each profile preserves the aspect ratio without cropping or upscaling. Landscape photos fit within 1280 × 720 or 1920 × 1080, with the bounds reversed for portrait. A 4:5 flyer is up to 720 × 900 inline and 1080 × 1350 fullscreen.
 
-After an admin upload, the Worker prepares the private 720p copy in the background. Dashboard thumbnails use that copy with admin authentication and no browser storage. Full admin previews and the original uploads remain available. Older 1080p copies are ignored until the corresponding listing photo is deleted.
+After an admin upload, the Worker prepares the private 720p copy in the background. Dashboard thumbnails use that copy with admin authentication and no browser storage. Full admin previews and the original uploads remain available. The first fullscreen request generates a 1080p copy if one matching the current original is missing. Each profile has a separate storage key and ETag. If the larger copy is unavailable, the Worker tries 720p first.
 
 The build precompresses public homepage HTML, scripts and CSS with Brotli and gzip. Listing data remains dynamic. Content hashes version the shared styles and the map texture pack. Desktop cards request a second photo only on hover.
 

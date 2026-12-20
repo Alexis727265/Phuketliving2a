@@ -2,7 +2,7 @@ import {roomFacts} from './cloudflare/listing.mjs';
 import {discoveryPhoto,discoveryAreas,heroPhotoCredit,photoCredits} from './discovery.mjs';
 import {config} from './config.mjs';
 import {areaGroups, areaOptionKey, isCatalogueArea} from './areas.mjs';
-import {createApi,webImage} from './cloudflare/client.mjs';
+import {createApi,webImage,fullscreenImage} from './cloudflare/client.mjs';
 import {listingVideoUrl} from './video.mjs';
 import {watchListingViews} from './listing-views.mjs';
 import {$,$$,esc,cleanTitle,photoAlt,price,period,ref,link,whatsapp,toast,share,copy,favorites,favoriteButton,syncFavorites,card,observe,readFavorites} from './ui.mjs';
@@ -399,17 +399,83 @@ syncFavorites();
 $('#detail-page h1').focus({preventScroll:true});
 window.scrollTo({top:0, behavior:'instant'});
 }catch{toast('Unable to load this listing. Please try again.');}}
-const lightboxImage = $('#lightbox-image');
-let photoTransition;
-lightboxImage.addEventListener('load', () => {
-  photoTransition?.cancel();
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  photoTransition = lightboxImage.animate(
-    [{ opacity: .45, scale: .99 }, { opacity: 1, scale: 1 }],
-    { duration: 280, easing: 'cubic-bezier(.22, 1, .36, 1)' },
-  );
+const lightbox = $('#lightbox');
+let pendingPhoto;
+function cancelPendingPhoto(){
+  if (!pendingPhoto) return;
+  pendingPhoto.onload = pendingPhoto.onerror = null;
+  pendingPhoto.removeAttribute('src');
+  pendingPhoto = null;
+}
+lightbox.addEventListener('close', () => {
+  if (lightbox.open) return;
+  cancelPendingPhoto();
+  $('#lightbox-image').removeAttribute('src');
 });
-let gallery=[],galleryIndex=0,swipeStart;function openGallery(p,index){gallery=(p.image_paths||[]).slice(0,10);galleryIndex=index;const box=$('#lightbox');const show=()=>{const image=webImage(gallery[galleryIndex]);const first=$('#detail-page [data-gallery="0"] img');lightboxImage.src=galleryIndex===0 && first && new URL(first.src).pathname===new URL(image,location.origin).pathname ? first.src : image;lightboxImage.alt=photoAlt(p,galleryIndex);$('#lightbox-count').textContent=`${String(galleryIndex+1).padStart(2,'0')} / ${String(gallery.length).padStart(2,'0')}`;$('#lightbox-prev').disabled=gallery.length<2;$('#lightbox-next').disabled=gallery.length<2;};const move=n=>{galleryIndex=(galleryIndex+n+gallery.length)%gallery.length;show();};$('#lightbox-prev').onclick=()=>move(-1);$('#lightbox-next').onclick=()=>move(1);box.onkeydown=e=>{if(e.key==='ArrowRight')move(1);if(e.key==='ArrowLeft')move(-1);};lightboxImage.ontouchstart=e=>swipeStart=e.changedTouches[0].clientX;lightboxImage.ontouchend=e=>{const dx=e.changedTouches[0].clientX-swipeStart;if(Math.abs(dx)>40)move(dx<0?1:-1);};show();box.showModal();}
+
+function openGallery(p, index) {
+  const gallery = p.image_paths.slice(0,10);
+  const prev = $('#lightbox-prev'), next = $('#lightbox-next');
+  const stage = $('.lightbox-stage', lightbox);
+  let swipeStart;
+  function show() {
+    cancelPendingPhoto();
+    const path = gallery[index];
+    const shown = $('#lightbox-image');
+    const tile = $('#detail-page [data-gallery="' + index + '"] img');
+    const preview = tile?.complete && tile.naturalWidth && tile.currentSrc;
+    const alt = photoAlt(p,index);
+    $('#lightbox-count').textContent = String(index+1).padStart(2,'0') + ' / ' + String(gallery.length).padStart(2,'0');
+    // Reuse an already visible thumbnail. Swiping to an unseen photo only
+    // downloads the selected 1080p file, never both sizes or adjacent photos.
+    if (preview) {
+      shown.src = preview;
+      shown.alt = alt;
+    }
+    const full = pendingPhoto = new Image();
+    full.id = 'lightbox-image';
+    full.alt = alt;
+    full.fetchPriority = 'high';
+    full.onload = () => {
+      if (pendingPhoto !== full || !lightbox.open) return;
+      pendingPhoto = null;
+      full.onload = full.onerror = null;
+      shown.replaceWith(full);
+      if (!preview && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        full.animate([{opacity:.45,scale:.99},{opacity:1,scale:1}],
+          {duration:280,easing:'cubic-bezier(.22, 1, .36, 1)'});
+      }
+    };
+    full.onerror = () => {
+      if (pendingPhoto !== full || !lightbox.open) return;
+      pendingPhoto = null;
+      if (!preview) {
+        shown.src = webImage(path);
+        shown.alt = alt;
+      }
+    };
+    full.src = fullscreenImage(path);
+  }
+  function move(step) {
+    if (gallery.length < 2) return;
+    index = (index + step + gallery.length) % gallery.length;
+    show();
+  }
+  prev.disabled = next.disabled = gallery.length < 2;
+  prev.onclick = () => move(-1);
+  next.onclick = () => move(1);
+  lightbox.onkeydown = event => {
+    if (event.key === 'ArrowRight') move(1);
+    if (event.key === 'ArrowLeft') move(-1);
+  };
+  stage.ontouchstart = event => { swipeStart = event.touches[0].clientX; };
+  stage.ontouchend = event => {
+    const dx = event.changedTouches[0].clientX - swipeStart;
+    if (Math.abs(dx) > 40) move(dx < 0 ? 1 : -1);
+  };
+  lightbox.showModal();
+  show();
+}
 function openFilters(open){const panel=$('#filter-panel');const returnFocus=!open&&panel.contains(document.activeElement)&&panel.classList.contains('open');panel.classList.toggle('open',open);document.body.classList.toggle('filters-visible',open);$('#filters-open').setAttribute('aria-expanded',String(open));if(open){areaQuery.value='';syncAreaPicker();panel.scrollTop=0;$('#filters-close').focus();}else if(returnFocus){$('#filters-open').focus();}}
 $('#filters-open').onclick=()=>openFilters(true);
 const mobileFilters = matchMedia('(max-width:850px)');

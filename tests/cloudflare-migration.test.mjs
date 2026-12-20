@@ -587,7 +587,7 @@ test('private notes stay out of catalogue, search, listing and initial HTML',asy
 });
 
 test('cards, rental guides and preloaded covers use the same 720p URL on every connection',async()=>{
-  const {webImage}=await import('../cloudflare/client.mjs');
+  const {webImage,fullscreenImage}=await import('../cloudflare/client.mjs');
   const {discoveryPhoto}=await import('../discovery.mjs');
   const {card}=await import('../ui.mjs');
   const {env}=harness();
@@ -595,6 +595,8 @@ test('cards, rental guides and preloaded covers use the same 720p URL on every c
   const listing={id,title:'Beach villa',location:'Kata',property_type:'Villa',offer:'rent',
     bedrooms:2,bathrooms:2,description:'Villa by the beach',image_paths:[path],price:35000,price_period:'month'};
   assert.equal(webImage(''), '');
+  assert.equal(fullscreenImage(''), '');
+  assert.equal(fullscreenImage(path),'/images/'+path+'?web=1080');
   for (const connection of [undefined,{downlink:1,rtt:250},{downlink:5,rtt:80},{downlink:80,rtt:10}])
     assert.equal(webImage(path,connection),url);
   assert.ok(discoveryPhoto('villas').endsWith('?web=720'));
@@ -613,7 +615,7 @@ test('cards, rental guides and preloaded covers use the same 720p URL on every c
   assert.match(await home.text(),/hero-photo-element" src="\/phuket-coast-720\.webp"/);
 });
 
-test('serve only the 720p derivative, validate originals, deny drafts and retain the admin upload',async()=>{
+test('default to 720p, validate originals, deny drafts and retain the admin upload',async()=>{
   const {env,objects,send}=harness();
   const id=randomUUID(),path=id+'/one.jpg', url='/images/'+path+'?web=720';
   const jpeg=Buffer.from([255,216,255,192,0,8,8,18,192,15,0,1,255,217]);
@@ -643,19 +645,20 @@ test('serve only the 720p derivative, validate originals, deny drafts and retain
   assert.equal(first.headers.get('x-photo-profile'),'720');
   assert.equal((await first.arrayBuffer()).byteLength,42000);
   reads.length=0;
-  for (const suffix of ['?web=720','?web=1','?web=1&kb=10','?web=1&kb=180','']) {
+  const suffixes=['?web=720','?web=1','?web=1&kb=10','?web=1&kb=180','?web=2160',''];
+  for (const suffix of suffixes) {
     const cached=await send('/images/'+path+suffix);
     assert.equal(cached.headers.get('x-photo-profile'),'720');
     assert.equal((await cached.arrayBuffer()).byteLength,42000);
   }
   assert.deepEqual(sizes,[{fit:'scale-down',width:720,height:1280}]);
-  assert.deepEqual(reads,Array(5).fill(small));
+  assert.deepEqual(reads,Array(suffixes.length).fill(small));
   const cond={headers:{'if-none-match':first.headers.get('etag')}};
   assert.equal((await send(url,cond)).status,304);
   const headRes=await send(url,{method:'HEAD'});
   assert.equal(headRes.headers.get('content-length'),'42000');
   assert.equal(headRes.body,null);
-  assert.equal(reads.length,5);
+  assert.equal(reads.length,suffixes.length);
   const old=await send(url,{headers:{'if-none-match':'W/"web-v1-1080-old"'}});
   assert.equal(old.status,200);
   assert.equal((await old.arrayBuffer()).byteLength,42000);
@@ -686,6 +689,77 @@ test('serve only the 720p derivative, validate originals, deny drafts and retain
   const result=await send('/studio/api/properties/'+id,{method:'DELETE',headers:{'x-phuket-admin':'1'}});
   assert.equal(result.status,200);
   assert.equal(objects.size,0);
+});
+
+test('fullscreen creates only the requested WebP, revalidates it separately and falls back to 720p',async()=>{
+  const {env,objects,send}=harness();
+  const id=randomUUID(), path=id+'/cover.jpg', original='images/'+path;
+  const url='/images/'+path, small=url+'?web=720', full=url+'?web=1080';
+  const key=size=>'display/v1/'+size+'/'+path+'.webp';
+  await env.DB.prepare("INSERT INTO pl2_properties(id,title,location,description,offer,property_type,price,price_period,status,image_paths) VALUES(?,?,?,?,?,?,?,?,?,?)")
+    .bind(id,'Villa','Kata','Beach','rent','Villa',30000,'month','published',JSON.stringify([path])).run();
+  const meta=new Map([[original,{orientation:'portrait'}]]);
+  const {head,get,put}=env.MEDIA;
+  const reads=[], transforms=[];
+  let revision='v1';
+  objects.set(original,Buffer.from('source'));
+  env.MEDIA.head=async k=>{
+    const row=await head(k);
+    return row && {...row,etag:k===original?revision:k,customMetadata:meta.get(k)};
+  };
+  env.MEDIA.get=async(k,opts)=>{
+    reads.push(k);
+    const row=await get(k,opts);
+    return row && {...row,...await env.MEDIA.head(k)};
+  };
+  env.MEDIA.put=async(k,data,opts)=>{meta.set(k,opts.customMetadata);return put(k,data);};
+  env.IMAGES={input(){return {transform(rect){this.rect=rect;return this;},async output(opts){
+    transforms.push({...this.rect,...opts});
+    return {response:()=>new Response('large '+revision,{headers:{'content-type':opts.format}})};
+  }}}};
+  const seedSmall=()=>{
+    meta.set(key(720),{source:revision});
+    objects.set(key(720),Buffer.from('thumbnail'));
+  };
+  seedSmall();
+  const thumb=await send(small);
+  assert.equal(await thumb.text(),'thumbnail');
+  assert.deepEqual(reads,[key(720)]);
+  const first=await send(full,{headers:{'if-none-match':thumb.headers.get('etag')}});
+  assert.equal(first.status,200);
+  assert.equal(first.headers.get('x-photo-profile'),'1080');
+  assert.equal(await first.text(),'large v1');
+  assert.deepEqual(transforms,[{width:1080,height:1920,fit:'scale-down',quality:80,format:'image/webp'}]);
+  assert.equal(objects.get(key(1080)).toString(),'large v1');
+  assert.equal(objects.get(key(720)).toString(),'thumbnail');
+  const cond={headers:{'if-none-match':first.headers.get('etag')}};
+  reads.length=0;
+  assert.equal((await send(full,cond)).status,304);
+  const info=await send(full,{method:'HEAD'});
+  assert.equal(info.body,null);
+  assert.equal(info.headers.get('x-photo-profile'),'1080');
+  assert.deepEqual(reads,[]);
+  assert.equal(await (await send(full)).text(),'large v1');
+  assert.equal(await (await send(small,cond)).text(),'thumbnail');
+  assert.deepEqual(reads,[key(1080),key(720)]);
+  await env.DB.prepare("UPDATE pl2_properties SET status='pending' WHERE id=?").bind(id).run();
+  assert.equal((await send(full,cond)).status,404);
+  assert.equal((await send(full)).status,404);
+  await env.DB.prepare("UPDATE pl2_properties SET status='published' WHERE id=?").bind(id).run();
+  revision='v2';
+  meta.set(original,{orientation:'landscape'});
+  const changed=await send(full,cond);
+  assert.equal(await changed.text(),'large v2');
+  assert.notEqual(first.headers.get('etag'),changed.headers.get('etag'));
+  assert.deepEqual(transforms[1],{width:1920,height:1080,fit:'scale-down',quality:80,format:'image/webp'});
+  env.IMAGES.input=()=>{throw Error('Unavailable');};
+  assert.equal(await (await send(full)).text(),'large v2');
+  revision='v3';
+  seedSmall();
+  const fallback=await send(full);
+  assert.equal(fallback.headers.get('x-photo-profile'),'720');
+  assert.equal(await fallback.text(),'thumbnail');
+  assert.equal(objects.get(original).toString(),'source');
 });
 
 test('Brotli and gzip use the same static bytes, respect q=0 and never replace a staging page',async()=>{
