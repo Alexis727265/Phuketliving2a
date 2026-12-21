@@ -1,4 +1,4 @@
-import {displayPeriod, displayPrice} from './pricing.mjs';
+import {displayPeriod, displayPrice, shortTermPriceMarkup} from './pricing.mjs';
 
 export const homepageTitle = 'Phuket Property for Rent & Sale | Phuket Living';
 export const homepageDescription = 'Find condos, apartments, houses and pool villas for rent or sale in Phuket. Browse monthly rentals in Patong, Kata, Karon, Bang Tao, Rawai and more.';
@@ -80,12 +80,14 @@ function listingCard(listing, image, escape) {
   const title = escape(listing.title);
   const photo = image(listing.image_paths?.[0]);
   const alt = escape(listing.details?.photo_alt?.[0] || listing.title);
+  const shortRates = shortTermPriceMarkup(listing, escape);
   return `<article class="property-card">
     ${photo ? `<a class="card-media" href="${href}" tabindex="-1" aria-hidden="true"><img src="${escape(photo)}" alt="${alt}" width="640" height="450" loading="lazy" decoding="async"></a>` : ''}
     <div class="card-body">
       <p class="card-location">${escape(listing.location)} · ${escape(listing.property_type)}</p>
       <h3 class="card-title"><a href="${href}">${title}</a></h3>
-      <p class="card-price">${escape(displayPrice(listing))} <small>${displayPeriod(listing)}</small></p>
+      ${shortRates}
+      <p class="card-price">${shortRates?'<span class="listed-rate-label">Listed rate</span>':''}${escape(displayPrice(listing))} <small>${displayPeriod(listing)}</small></p>
     </div>
   </article>`;
 }

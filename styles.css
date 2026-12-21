@@ -662,3 +662,14 @@ dialog.island-full[open] { animation: none; }
 .listing-activity:not([hidden]){display:inline-flex;align-items:center;gap:8px;width:fit-content;max-width:100%;margin:10px 0 0;padding:6px 12px;border:1px solid #d5ded2;border-radius:999px;background:#edf2e9;color:#214c40;font-size:13px;font-weight:650;line-height:1.4}
 .listing-activity::before{content:"";width:8px;height:8px;flex:none;border-radius:50%;background:#789481}
 .listing-activity[data-period="live"]::before{background:#268454;box-shadow:0 0 0 3px #26845422}
+
+/* Description-derived short-stay quotes are separate from the listed rate. */
+.short-term-prices{margin:12px 0 14px;padding:11px 12px;border:1px solid #dce6df;border-radius:7px;background:#f3f7f4;color:var(--ocean);font-size:13px;line-height:1.45;overflow-wrap:anywhere}
+.short-term-heading{margin:0 0 5px;font-size:12px;font-weight:700;letter-spacing:.02em}
+.short-term-prices ul{margin:0;padding:0;list-style:none}
+.short-term-prices li{font-weight:600;margin:0 0 4px}
+.short-term-prices li:last-child{margin-bottom:0}
+.short-term-more{margin-top:6px}
+.short-term-more summary{cursor:pointer;font-size:12px;font-weight:600;text-decoration:underline;text-underline-offset:2px}
+.short-term-more ul{margin-top:6px}
+.listed-rate-label{display:block;color:var(--muted);font-size:11px;font-weight:600;letter-spacing:.01em;line-height:1.35;margin-bottom:1px}
