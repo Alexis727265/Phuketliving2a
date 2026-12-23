@@ -1,3 +1,4 @@
+import {cardPhotos} from './card-photos.mjs';
 import {displayPeriod, displayPrice, shortTermPriceMarkup} from './pricing.mjs';
 
 export const homepageTitle = 'Phuket Property for Rent & Sale | Phuket Living';
@@ -78,11 +79,13 @@ export function guideDirectory(current) {
 function listingCard(listing, image, escape) {
   const href = `/property/${encodeURIComponent(listing.id)}`;
   const title = escape(listing.title);
-  const photo = image(listing.image_paths?.[0]);
-  const alt = escape(listing.details?.photo_alt?.[0] || listing.title);
+  const photos = listing.image_paths?.length ? cardPhotos({
+    paths:listing.image_paths, image, escape, href, title:listing.title,
+    alt:i=>listing.details?.photo_alt?.[i] || `${listing.title} – property photo ${i+1}`
+  }) : '';
   const shortRates = shortTermPriceMarkup(listing, escape);
   return `<article class="property-card">
-    ${photo ? `<a class="card-media" href="${href}" tabindex="-1" aria-hidden="true"><img src="${escape(photo)}" alt="${alt}" width="640" height="450" loading="lazy" decoding="async"></a>` : ''}
+    ${photos}
     <div class="card-body">
       <p class="card-location">${escape(listing.location)} · ${escape(listing.property_type)}</p>
       <h3 class="card-title"><a href="${href}">${title}</a></h3>
@@ -104,7 +107,7 @@ export function renderRentalGuide(guide, listings, image, escape) {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content=""><meta property="og:title" content=""><meta property="og:description" content=""><meta property="og:type" content="website"><title>Phuket Living</title>
-<link rel="icon" href="/brand-mark.png" type="image/png"><link rel="stylesheet" href="/styles.css"></head>
+<link rel="icon" href="/brand-mark.png" type="image/png"><link rel="stylesheet" href="/styles.css"><script type="module" src="/photo-preview.mjs"></script></head>
 <body><a class="skip" href="#main">Skip to content</a>
 <header class="site-header"><a class="brand" href="/" aria-label="Phuket Living home"><img class="brand-mark" src="/brand-mark.png" width="57" height="46" alt=""><span>Phuket Living</span></a><a class="text-link" href="/#contact">Contact</a></header>
 <main id="main" tabindex="-1">

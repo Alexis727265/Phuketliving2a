@@ -22,6 +22,6 @@ Cards, rental guides, inline listing photos, shared links and discovery images u
 
 After an admin upload, the Worker prepares the private 720p copy in the background. Dashboard thumbnails use that copy with admin authentication and no browser storage. Full admin previews and the original uploads remain available. The first fullscreen request generates a 1080p copy if one matching the current original is missing. Each profile has a separate storage key and ETag. If the larger copy is unavailable, the Worker tries 720p first.
 
-The build precompresses public homepage HTML, scripts and CSS with Brotli and gzip. Listing data remains dynamic. Content hashes version the shared styles and the map texture pack. Desktop cards request a second photo only on hover.
+The build precompresses public homepage HTML, scripts and CSS with Brotli and gzip. Listing data remains dynamic. Content hashes version the shared styles and the map texture pack. Visitors can swipe or drag across preview photos, use the arrows, or press the left and right arrow keys. Tapping a photo opens the listing. Multi-photo cards warm one 720p image ahead on hover, focus, or after the cover is visible on a touchscreen. Data Saver and 2G connections skip speculative photo requests.
 
 The inbox flags inquiries 90 days after receipt for manual review. Check for more recent contact on other channels before counting 90 days from the last contact. Remove closed inquiries when no longer necessary, subject to ongoing obligations and claims. The site does not automatically delete customer messages.

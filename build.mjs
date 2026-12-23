@@ -4,10 +4,10 @@ import {mkdir,copyFile,rm,readFile,writeFile} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {gzipSync,brotliCompressSync} from 'node:zlib';
-execFileSync(process.execPath,['--test','tests/backend-validation.test.mjs','tests/client-search.test.mjs','tests/handler.test.mjs','tests/image-sizing.test.js','tests/sharing.test.mjs','tests/coastal.test.mjs','tests/cloudflare-migration.test.mjs','tests/listing-views.test.mjs','tests/pricing-preview.test.mjs'],{stdio:'inherit'});
+execFileSync(process.execPath,['--test','tests/backend-validation.test.mjs','tests/client-search.test.mjs','tests/handler.test.mjs','tests/image-sizing.test.js','tests/sharing.test.mjs','tests/coastal.test.mjs','tests/cloudflare-migration.test.mjs','tests/listing-views.test.mjs','tests/pricing-preview.test.mjs','tests/photo-preview.test.mjs'],{stdio:'inherit'});
 await rm('dist',{recursive:true,force:true});await mkdir('dist/backend',{recursive:true});
 await mkdir('dist/cloudflare',{recursive:true});
-const files=['cloudflare/client.mjs','cloudflare/listing.mjs','index.html','privacy.html','terms.html','cookies.html','refunds.html','privacy-choices.mjs','styles.css','favicon.svg','config.mjs','data.mjs','pricing.mjs','ui.mjs','main.mjs','listing-views.mjs','admin.mjs','areas.mjs','phuket-map.mjs','phuket-terrain.mjs','discovery.mjs','backend/client.mjs','backend/search.mjs','sharing.mjs','video.mjs'];
+const files=['cloudflare/client.mjs','cloudflare/listing.mjs','index.html','privacy.html','terms.html','cookies.html','refunds.html','privacy-choices.mjs','styles.css','favicon.svg','config.mjs','data.mjs','pricing.mjs','card-photos.mjs','photo-preview.mjs','ui.mjs','main.mjs','listing-views.mjs','admin.mjs','areas.mjs','phuket-map.mjs','phuket-terrain.mjs','discovery.mjs','backend/client.mjs','backend/search.mjs','sharing.mjs','video.mjs'];
 const assets={};for(const file of files){await copyFile(file,'dist/'+file);assets['/'+file]=await readFile(file,'utf8');}
 // Bundle only the initial public app. Admin and the full-quality interactive
 // map remain lazy. These bundles replace dependency waterfalls, not graphics.

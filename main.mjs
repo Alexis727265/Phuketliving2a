@@ -1,3 +1,4 @@
+import {enablePreviews, stopPreviews} from './photo-preview.mjs';
 import {roomFacts} from './cloudflare/listing.mjs';
 import {discoveryPhoto,discoveryAreas,heroPhotoCredit,photoCredits} from './discovery.mjs';
 import {config} from './config.mjs';
@@ -233,28 +234,16 @@ const galleryPhotoObserver = typeof IntersectionObserver === 'undefined' ? null 
     }
   }, {rootMargin:'120px 0px'});
 
-// Don't spend bandwidth on invisible second shots of every desktop card.
-// Keep the cover visible until the hovered card's alternate has decoded.
-const cardHover = matchMedia('(hover: hover)');
-function loadHoverPhoto(event) {
-  if (!cardHover.matches || event.pointerType === 'touch') return;
-  const photo = event.target.closest('.property-card')?.querySelector('.second-photo[data-src]');
-  if (!photo) return;
-  photo.addEventListener('load', () => photo.classList.add('ready'), {once:true});
-  showGalleryPhoto(photo);
-}
-for (const grid of [$('#featured-results'), $('#results')]) {
-  grid.addEventListener('pointerover', loadHoverPhoto);
-}
 function observeGalleryPhotos(root) {
+  enablePreviews(root);
   for (const photo of root.querySelectorAll('img[data-src]')) {
-    if (photo.classList.contains('second-photo')) continue;
     if (galleryPhotoObserver) galleryPhotoObserver.observe(photo);
     else showGalleryPhoto(photo);
   }
 }
 
 function stopObservingGalleryPhotos(root) {
+  stopPreviews(root);
   if (!galleryPhotoObserver) return;
   for (const photo of root.querySelectorAll('img[data-src]')) galleryPhotoObserver.unobserve(photo);
 }
