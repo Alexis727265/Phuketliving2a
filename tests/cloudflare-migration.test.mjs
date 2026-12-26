@@ -7,6 +7,7 @@ import {runInNewContext} from 'node:vm';
 import {adminRoute, cloudRoute} from '../cloudflare/api.mjs';
 import {makeWorker} from '../worker.mjs';
 import {createApi} from '../cloudflare/client.mjs';
+import {validate} from '../cloudflare/listing.mjs';
 import {validateVideoFile,maxVideoBytes} from '../video.mjs';
 
 // Node's test environment substitutes a TransformStream for the Workers fixed-length stream.
@@ -45,6 +46,12 @@ function harness() {
     DB:{prepare},
     MEDIA:{
       head:async key=>objects.has(key)?info(key,objects.get(key)):null,
+      list:async ({prefix='',limit=1000,cursor})=>{
+        // Small mock pages also exercise pagination with many photos.
+        const keys=[...objects.keys()].filter(key=>key.startsWith(prefix)).sort();
+        const start=Number(cursor||0),end=Math.min(start+Math.min(limit,10),keys.length);
+        return {objects:keys.slice(start,end).map(key=>info(key,objects.get(key))),truncated:end<keys.length,cursor:String(end)};
+      },
       get:async (key,{range}={})=>{const data=objects.get(key);return data?{...info(key,data),body:range?data.subarray(range.offset,range.offset+range.length):data}:null;},
       put:async (key,data)=>{const bytes=data instanceof ReadableStream?Buffer.from(await new Response(data).arrayBuffer()):Buffer.from(data);objects.set(key,bytes);return info(key,bytes);},
       delete:async keys=>{for(const key of [keys].flat())objects.delete(key);},
@@ -855,4 +862,53 @@ test('public photo lookups overlap but cannot respond or transform on denied or 
       assert.doesNotMatch(await res.text(),/D1 unavailable/);
     }
   }
+});
+
+
+test('admin gallery supports more than ten photos, while guest writes and invalid media remain blocked', async ()=>{
+  const {env,objects,send}=harness(),api=createApi(send);
+  const id=randomUUID();
+  const paths=Array.from({length:52},()=>id+'/'+randomUUID()+'.jpg');
+  const row={title:'Large admin gallery',location:'Rawai',description:'Synthetic listing.',offer:'rent',property_type:'Villa',price_period:'month',status:'published',price:25000,bedrooms:1,bathrooms:1,features:[],image_paths:paths,details:{photo_alt:paths.map((_,i)=>'Photo '+(i+1))}};
+  for(const path of paths)objects.set('images/'+path,Buffer.from('synthetic'));
+  assert.throws(()=>validate(row,id),/Maximum 10/);
+  const guest=await cloudRoute(new Request('https://stage.invalid/studio/api/properties/'+id,{method:'POST',headers:{'x-phuket-admin':'1','content-type':'application/json'},body:JSON.stringify({row})}),env);
+  assert.equal(guest.status,401);
+  const created=await api.create(id,row);
+  assert.deepEqual(created.image_paths,paths);
+  assert.deepEqual((await api.get(id)).image_paths,paths);
+  assert.equal((await send('/images/'+paths.at(-1))).status,200);
+  assert.throws(()=>api.save(id,{...row,image_paths:[...paths,paths[0]],details:{} }),/property photos/);
+  await assert.rejects(api.save(id,{...row,image_paths:[...paths,id+'/missing.jpg'],details:{}}),/upload is missing/);
+  await assert.rejects(api.save(id,{...row,image_paths:[...paths,randomUUID()+'/other.jpg'],details:{}}),/Invalid property photos/);
+  const saved=await api.save(id,{...row,image_paths:paths.slice(0,11),details:{photo_alt:row.details.photo_alt.slice(0,11)}});
+  assert.equal(saved.image_paths.length,11);
+  for(const path of paths.slice(11))for(const size of [720,1080])objects.set('display/v1/'+size+'/'+path+'.webp',Buffer.from('preview'));
+  await api.cleanImages(id,paths);
+  assert.equal(objects.size,11);
+  assert.deepEqual(await api.delete(id),{cleanupFailed:false});
+  assert.equal(objects.size,0);
+});
+
+test('photo limit migration preserves properties, contacts, activity, and array validation', ()=>{
+  const sqlite=new DatabaseSync(':memory:');
+  const schema=readFileSync(new URL('../cloudflare/schema.sql',import.meta.url),'utf8');
+  sqlite.exec('PRAGMA foreign_keys=ON;'+schema.replace("CHECK(json_type(image_paths)='array')","CHECK(json_type(image_paths)='array' AND json_array_length(image_paths)<=10)"));
+  const id=randomUUID();
+  const photos=JSON.stringify([id+'/one.jpg']);
+  sqlite.prepare("INSERT INTO pl2_properties(id,title,offer,property_type,location,price,price_period,description,image_paths) VALUES(?,?,?,?,?,?,?,?,?)").run(id,'Existing','rent','Villa','Rawai',25000,'month','Test',photos);
+  sqlite.prepare('INSERT INTO pl2_property_contacts(property_id,name) VALUES(?,?)').run(id,'Owner');
+  sqlite.prepare('INSERT INTO pl2_listing_views(listing_id,viewer,last_seen) VALUES(?,?,?)').run(id,'viewer',1);
+  sqlite.prepare('INSERT INTO pl2_listing_presence(listing_id,visit_hash,started_at,last_seen,active) VALUES(?,?,?,?,?)').run(id,'visit',1,1,1);
+  sqlite.prepare('INSERT INTO pl2_listing_activity_minutes(listing_id,minute,view_count) VALUES(?,?,?)').run(id,1,1);
+  sqlite.exec('BEGIN;'+readFileSync(new URL('../migrations/20261226_unlimited_admin_photos.sql',import.meta.url),'utf8')+'COMMIT;');
+  assert.equal(sqlite.prepare('SELECT image_paths FROM pl2_properties').get().image_paths,photos);
+  for(const table of ['pl2_property_contacts','pl2_listing_views','pl2_listing_presence','pl2_listing_activity_minutes'])assert.equal(sqlite.prepare('SELECT count(*) AS n FROM '+table).get().n,1);
+  assert.equal(sqlite.prepare('PRAGMA foreign_key_check').all().length,0);
+  sqlite.prepare('UPDATE pl2_properties SET image_paths=? WHERE id=?').run(JSON.stringify(Array.from({length:52},(_,i)=>id+'/'+i+'.jpg')),id);
+  assert.equal(sqlite.prepare('SELECT json_array_length(image_paths) AS n FROM pl2_properties').get().n,52);
+  assert.throws(()=>sqlite.prepare('UPDATE pl2_properties SET image_paths=?').run('{}'),/CHECK constraint failed/);
+  sqlite.prepare('DELETE FROM pl2_properties WHERE id=?').run(id);
+  assert.equal(sqlite.prepare('SELECT count(*) AS n FROM pl2_property_contacts').get().n,0);
+  sqlite.close();
 });

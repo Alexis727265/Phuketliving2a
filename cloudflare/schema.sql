@@ -11,7 +11,7 @@ CREATE TABLE pl2_properties (
   size_sqm REAL CHECK(size_sqm > 0),
   features TEXT NOT NULL DEFAULT '[]' CHECK(json_type(features)='array'),
   description TEXT NOT NULL CHECK(length(description) BETWEEN 1 AND 5000),
-  image_paths TEXT NOT NULL DEFAULT '[]' CHECK(json_type(image_paths)='array' AND json_array_length(image_paths)<=10),
+  image_paths TEXT NOT NULL DEFAULT '[]' CHECK(json_type(image_paths)='array'),
   status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','published','rejected')),
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   featured INTEGER NOT NULL DEFAULT 0 CHECK(featured IN (0,1)),

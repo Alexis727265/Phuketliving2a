@@ -45,3 +45,13 @@ test('a horizontal flick advances once, while taps and vertical scrolls do not',
   assert.equal(swipeStep(-34,-83,360),0);
   assert.equal(swipeStep(28,2,360),0);
 });
+
+
+test('admin-added galleries expose all photos after photo ten without eager downloads',()=>{
+  const image_paths=Array.from({length:52},(_,i)=>'photo-'+(i+1)+'.jpg');
+  for(const html of [card({...listing,image_paths}),renderRentalGuide(rentalGuides[0],[{...listing,image_paths}],webImage,esc)]){
+    assert.match(html,/1 \/ 52/);
+    assert.match(html,/hidden data-photo="\/images\/photo-52.jpg\?web=720"/);
+    assert.equal(html.match(/<img [^>]* src="\/images\//g)?.length,1);
+  }
+});

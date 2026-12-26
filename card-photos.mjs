@@ -1,7 +1,7 @@
 // The cover keeps its normal loading policy. Only an explicit request from the
 // preview controller can turn an alternate's data-photo into a network request.
 export function cardPhotos({paths, image, alt, escape, href, title, defer = false, propertyId, tag = ''}) {
-  const photos = paths.slice(0, 10);
+  const photos = paths;
   const gallery = photos.length > 1;
   const images = photos.map((path, i) => {
     const source = i ? 'hidden data-photo' : defer ? 'loading="lazy" data-src' : 'loading="lazy" src';

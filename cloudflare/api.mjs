@@ -10,10 +10,13 @@ import {listingViews} from './listing-views.mjs';
 const editorialPhotos = new Set(photoCredits.map(photo => 'branding/discovery-'+photo.key+'-20261117.jpg'));
 const idPattern=/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 async function cleanup(env,id,kind,paths) {
-  if(!['images','videos'].includes(kind)||!Array.isArray(paths)||paths.length>40||paths.some(p=>typeof p!=='string'||!p.startsWith(id+'/')||!(kind==='images'?photoPath(p):validVideoPath(p,id))))throw fail('Invalid media path.');
+  if(!['images','videos'].includes(kind)||!Array.isArray(paths)||(kind==='videos'&&paths.length>40)||paths.some(p=>typeof p!=='string'||!p.startsWith(id+'/')||!(kind==='images'?photoPath(p):validVideoPath(p,id))))throw fail('Invalid media path.');
   const current=await property(env.DB,id,true);
   const unused=[...new Set(paths)].filter(p=>!(kind==='images'?current?.image_paths?.includes(p):current?.video_path===p));
-  if(unused.length)await env.MEDIA.delete(unused.flatMap(p=>kind==='images' ? ['images/'+p,...displayKeys(p)] : ['videos/'+p]));
+  // R2 deletes at most 1000 keys per request; large admin galleries
+  // may have an original plus two display variants for every photo.
+  const keys=unused.flatMap(p=>kind==='images' ? ['images/'+p,...displayKeys(p)] : ['videos/'+p]);
+  for(let offset=0;offset<keys.length;offset+=1000)await env.MEDIA.delete(keys.slice(offset,offset+1000));
   if(kind==='videos')for(const path of unused){
     const state=await env.DB.prepare('SELECT upload_id FROM video_uploads WHERE path=?').bind(path).first();
     if(state){await env.MEDIA.resumeMultipartUpload('videos/'+path,state.upload_id).abort().catch(()=>{});await env.DB.prepare('DELETE FROM video_uploads WHERE path=?').bind(path).run();}
@@ -28,13 +31,24 @@ async function saveProperty(req,env,id) {
       if(row.video_path!==null&&!validVideoPath(row.video_path,id))throw Error('Invalid video path.');
       data={video_path:row.video_path};
     }else if(req.method==='PATCH'&&Object.keys(row).length===1&&['pending','published','rejected'].includes(row.status)){data={status:row.status};}
-    else data=validate(row,id);
+    else data=validate(row,id,{admin:true});
   }catch(e){throw fail(e.message);}
   const photos=data.image_paths||[];
   if(photos.some(p=>!photoPath(p)||!p.startsWith(id+'/')))throw fail('Invalid property photos.');
-  const media=[...photos.map(p=>'images/'+p),...(data.video_path?['videos/'+data.video_path]:[])];
-  const found=await Promise.all(media.map(key=>env.MEDIA.head(key)));
-  if(found.some(x=>!x))throw fail('A selected upload is missing. Select the file again.');
+  // List large galleries by property prefix rather than issuing one R2
+  // subrequest per image. This preserves ownership and missing-file checks.
+  const missing=new Set(photos.map(p=>'images/'+p));
+  if(missing.size>10){
+    let cursor;
+    do{
+      const page=await env.MEDIA.list({prefix:'images/'+id+'/',limit:1000,...(cursor?{cursor}:{})});
+      for(const object of page.objects)missing.delete(object.key);
+      cursor=page.truncated?page.cursor:undefined;
+    }while(cursor&&missing.size);
+  }else{
+    await Promise.all([...missing].map(async key=>{if(await env.MEDIA.head(key))missing.delete(key);}));
+  }
+  if(missing.size||(data.video_path&&!await env.MEDIA.head('videos/'+data.video_path)))throw fail('A selected upload is missing. Select the file again.');
   if(req.method==='POST') {
     if(await property(env.DB,id,true))throw fail('Property already exists.',409);
     await insert(env.DB,'pl2_properties',{id,...data}).run();
