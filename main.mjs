@@ -3,7 +3,7 @@ import {roomFacts} from './cloudflare/listing.mjs';
 import {discoveryPhoto,discoveryAreas,heroPhotoCredit,photoCredits} from './discovery.mjs';
 import {config} from './config.mjs';
 import {areaGroups, areaOptionKey, isCatalogueArea} from './areas.mjs';
-import {createApi,webImage,fullscreenImage} from './cloudflare/client.mjs';
+import {createApi,webImage} from './cloudflare/client.mjs';
 import {listingVideoUrl} from './video.mjs';
 import {watchListingViews} from './listing-views.mjs';
 import {$,$$,esc,cleanTitle,photoAlt,price,period,ref,link,whatsapp,toast,share,copy,favorites,favoriteButton,syncFavorites,card,observe,readFavorites} from './ui.mjs';
@@ -415,35 +415,35 @@ function openGallery(p, index) {
     const preview = tile?.complete && tile.naturalWidth && tile.currentSrc;
     const alt = photoAlt(p,index);
     $('#lightbox-count').textContent = String(index+1).padStart(2,'0') + ' / ' + String(gallery.length).padStart(2,'0');
-    // Reuse an already visible thumbnail. Swiping to an unseen photo only
-    // downloads the selected 1080p file, never both sizes or adjacent photos.
-    if (preview) {
-      shown.src = preview;
-      shown.alt = alt;
+    // The loaded tile and fullscreen photo are the same compressed asset.
+    // Do not request it again or fetch adjacent gallery images automatically.
+    const src=webImage(path);
+    if(preview){
+      shown.src=preview;
+      shown.alt=alt;
+      return;
     }
-    const full = pendingPhoto = new Image();
-    full.id = 'lightbox-image';
-    full.alt = alt;
-    full.fetchPriority = 'high';
-    full.onload = () => {
-      if (pendingPhoto !== full || !lightbox.open) return;
-      pendingPhoto = null;
-      full.onload = full.onerror = null;
+    if(shown.currentSrc===new URL(src,location.origin).href&&shown.complete&&shown.naturalWidth){
+      shown.alt=alt;
+      return;
+    }
+    const full=pendingPhoto=new Image();
+    full.id='lightbox-image';
+    full.alt=alt;
+    full.fetchPriority='high';
+    full.onload=()=>{
+      if(pendingPhoto!==full||!lightbox.open)return;
+      pendingPhoto=null;
+      full.onload=full.onerror=null;
       shown.replaceWith(full);
-      if (!preview && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        full.animate([{opacity:.45,scale:.99},{opacity:1,scale:1}],
-          {duration:280,easing:'cubic-bezier(.22, 1, .36, 1)'});
-      }
     };
-    full.onerror = () => {
-      if (pendingPhoto !== full || !lightbox.open) return;
-      pendingPhoto = null;
-      if (!preview) {
-        shown.src = webImage(path);
-        shown.alt = alt;
-      }
+    full.onerror=()=>{
+      if(pendingPhoto!==full||!lightbox.open)return;
+      pendingPhoto=null;
+      shown.removeAttribute('src');
+      shown.alt='Photo unavailable. Swipe to another photo or try again.';
     };
-    full.src = fullscreenImage(path);
+    full.src=src;
   }
   function move(step) {
     if (gallery.length < 2) return;

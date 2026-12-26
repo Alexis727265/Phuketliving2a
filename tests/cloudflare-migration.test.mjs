@@ -24,8 +24,8 @@ function harness() {
       run: async ()=>({meta:{changes:s.run(...args).changes}}),
     };
   };
-  const objects=new Map(), uploads=new Map();
-  function info(key,data) {return {key,size:data.length,httpEtag:'"test"'};}
+  const objects=new Map(), uploads=new Map(), metadata=new Map();
+  function info(key,data) {return {key,size:data.length,httpEtag:'"test"',etag:key+'-etag',customMetadata:metadata.get(key)||{orientation:'landscape'}};}
   function multipart(key,uploadId) {
     return {
       uploadId,
@@ -44,6 +44,7 @@ function harness() {
   }
   const env={
     DB:{prepare},
+    IMAGES:{input(){return {transform(){return this;},async output({format}){return {response:()=>new Response('mock optimized WebP',{headers:{'content-type':format}})};}};}},
     MEDIA:{
       head:async key=>objects.has(key)?info(key,objects.get(key)):null,
       list:async ({prefix='',limit=1000,cursor})=>{
@@ -53,7 +54,7 @@ function harness() {
         return {objects:keys.slice(start,end).map(key=>info(key,objects.get(key))),truncated:end<keys.length,cursor:String(end)};
       },
       get:async (key,{range}={})=>{const data=objects.get(key);return data?{...info(key,data),body:range?data.subarray(range.offset,range.offset+range.length):data}:null;},
-      put:async (key,data)=>{const bytes=data instanceof ReadableStream?Buffer.from(await new Response(data).arrayBuffer()):Buffer.from(data);objects.set(key,bytes);return info(key,bytes);},
+      put:async (key,data,options={})=>{if(options.customMetadata)metadata.set(key,options.customMetadata);const bytes=data instanceof ReadableStream?Buffer.from(await new Response(data).arrayBuffer()):Buffer.from(data);objects.set(key,bytes);return info(key,bytes);},
       delete:async keys=>{for(const key of [keys].flat())objects.delete(key);},
       createMultipartUpload:async key=>{const id=randomUUID();uploads.set(id,new Map());return multipart(key,id);},
       resumeMultipartUpload:multipart,
@@ -182,7 +183,8 @@ test('Cloudflare accepts inquiries and blocks public property submissions and at
   const validator = publicImage.headers.get('etag');
   assert.equal((await send('/images/'+path,{headers:{'if-none-match':validator}})).status,304);
   assert.equal((await send('/studio/api/images/'+path,{headers:{'if-none-match':validator}})).status,200);
-  assert.deepEqual(new Uint8Array(await publicImage.arrayBuffer()),new Uint8Array(await photo.arrayBuffer()));
+  assert.equal(publicImage.headers.get('content-type'),'image/webp');
+  assert.equal(await publicImage.text(),'mock optimized WebP');
   assert.equal((await send('/images/'+pending.id+'/unattached.jpg')).status,404);
   await api.setStatus(pending.id,'pending');
   assert.equal((await send('/images/'+path)).status,404);
@@ -489,31 +491,22 @@ test('static artwork is unchanged and conditionally cached; executable code reva
   assert.equal(await script.text(),'export const value = 1;');
 });
 
-test('public image edge cache serves identical bytes, but drafts cannot use cached images', async () => {
+test('public listing images reuse compressed derivatives but never expose a private original', async ()=>{
   const {env,objects}=harness();
   const id=randomUUID(),path=id+'/'+randomUUID()+'.jpg',url='https://stage.invalid/images/'+path;
-  const data=new Uint8Array([255,216,1,2,3,4,255,217]);
-  objects.set('images/'+path,data);
-  await env.DB.prepare("INSERT INTO pl2_properties (id,title,location,description,offer,property_type,price,price_period,status,image_paths) VALUES (?,?,?,?,?,?,?,?,?,?)").bind(id,'Photo cache test','Rawai','Test','rent','Villa',30000,'month','published',JSON.stringify([path])).run();
-  const stored=new Map(), pending=[];
-  const original=globalThis.caches;
-  globalThis.caches={default:{
-    async match(req){return stored.get(req.url)?.clone();},
-    async put(req,res){stored.set(req.url,new Response(await res.arrayBuffer(),{headers:res.headers,status:res.status}));},
-  }};
-  const ctx={waitUntil(p){pending.push(p);}};
-  try{
-    const miss=await cloudRoute(new Request(url),env,ctx);
-    assert.equal(miss.headers.get('x-photo-cache'),'MISS');
-    assert.deepEqual(new Uint8Array(await miss.arrayBuffer()),data);
-    await Promise.all(pending);
-    const hit=await cloudRoute(new Request(url),env,ctx);
-    assert.equal(hit.headers.get('x-photo-cache'),'HIT');
-    assert.match(hit.headers.get('cache-control'),/private, no-cache/);
-    assert.deepEqual(new Uint8Array(await hit.arrayBuffer()),data);
-    await env.DB.prepare("UPDATE pl2_properties SET status='pending' WHERE id=?").bind(id).run();
-    assert.equal((await cloudRoute(new Request(url),env,ctx)).status,404);
-  }finally{if(original===undefined)delete globalThis.caches;else globalThis.caches=original;}
+  objects.set('images/'+path,Buffer.alloc(2_000_000,42));
+  await env.DB.prepare("INSERT INTO pl2_properties(id,title,location,description,offer,property_type,price,price_period,status,image_paths) VALUES (?,?,?,?,?,?,?,?,?,?)").bind(id,'Photo cache test','Rawai','Test','rent','Villa',30000,'month','published',JSON.stringify([path])).run();
+  const first=await cloudRoute(new Request(url),env);
+  assert.equal(first.headers.get('content-type'),'image/webp');
+  assert.equal(await first.text(),'mock optimized WebP');
+  env.IMAGES.input=()=>{throw Error('Unavailable');};
+  const again=await cloudRoute(new Request(url+'?web=1080'),env);
+  assert.equal(await again.text(),'mock optimized WebP');
+  assert.equal(again.headers.get('etag'),first.headers.get('etag'));
+  objects.delete('display/v2/720/'+path+'.webp');
+  assert.equal((await cloudRoute(new Request(url),env)).status,503);
+  await env.DB.prepare("UPDATE pl2_properties SET status='pending' WHERE id=?").bind(id).run();
+  assert.equal((await cloudRoute(new Request(url),env)).status,404);
 });
 
 
@@ -603,7 +596,7 @@ test('cards, rental guides and preloaded covers use the same 720p URL on every c
     bedrooms:2,bathrooms:2,description:'Villa by the beach',image_paths:[path],price:35000,price_period:'month'};
   assert.equal(webImage(''), '');
   assert.equal(fullscreenImage(''), '');
-  assert.equal(fullscreenImage(path),'/images/'+path+'?web=1080');
+  assert.equal(fullscreenImage(path),url);
   for (const connection of [undefined,{downlink:1,rtt:250},{downlink:5,rtt:80},{downlink:80,rtt:10}])
     assert.equal(webImage(path,connection),url);
   assert.ok(discoveryPhoto('villas').endsWith('?web=720'));
@@ -626,7 +619,7 @@ test('default to 720p, validate originals, deny drafts and retain the admin uplo
   const {env,objects,send}=harness();
   const id=randomUUID(),path=id+'/one.jpg', url='/images/'+path+'?web=720';
   const jpeg=Buffer.from([255,216,255,192,0,8,8,18,192,15,0,1,255,217]);
-  const key='images/'+path, small='display/v1/720/'+path+'.webp', large='display/v1/1080/'+path+'.webp';
+  const key='images/'+path, small='display/v2/720/'+path+'.webp', large='display/v1/1080/'+path+'.webp';
   objects.set(key,jpeg);
   objects.set(large,Buffer.from('old large copy'));
   const get=env.MEDIA.get,head=env.MEDIA.head,put=env.MEDIA.put;
@@ -652,7 +645,7 @@ test('default to 720p, validate originals, deny drafts and retain the admin uplo
   assert.equal(first.headers.get('x-photo-profile'),'720');
   assert.equal((await first.arrayBuffer()).byteLength,42000);
   reads.length=0;
-  const suffixes=['?web=720','?web=1','?web=1&kb=10','?web=1&kb=180','?web=2160',''];
+  const suffixes=['?web=720','?web=1080','?web=1','?web=1&kb=10','?web=1&kb=180','?web=2160',''];
   for (const suffix of suffixes) {
     const cached=await send('/images/'+path+suffix);
     assert.equal(cached.headers.get('x-photo-profile'),'720');
@@ -686,88 +679,63 @@ test('default to 720p, validate originals, deny drafts and retain the admin uplo
   const changed=await send(url,cond);
   assert.equal(changed.status,200);
   assert.notEqual(changed.headers.get('etag'),first.headers.get('etag'));
-  assert.deepEqual(reads,[key]);
+  assert.deepEqual(reads,['display/v1/720/'+path+'.webp',key]);
   assert.deepEqual(sizes[1],{fit:'scale-down',width:1280,height:720});
   // Cached copies keep working if the Images service becomes unavailable.
   env.IMAGES.input=()=>{throw Error('Unavailable');};
   assert.equal((await send(url)).headers.get('x-photo-profile'),'720');
   meta.clear();
-  assert.equal((await send(url)).headers.get('content-type'),'image/jpeg');
+  assert.equal((await send(url)).status,503);
   const result=await send('/studio/api/properties/'+id,{method:'DELETE',headers:{'x-phuket-admin':'1'}});
   assert.equal(result.status,200);
   assert.equal(objects.size,0);
 });
 
-test('fullscreen creates only the requested WebP, revalidates it separately and falls back to 720p',async()=>{
+test('large WebP photos are recompressed to around 70 KB; every URL shares one cached copy',async()=>{
   const {env,objects,send}=harness();
-  const id=randomUUID(), path=id+'/cover.jpg', original='images/'+path;
-  const url='/images/'+path, small=url+'?web=720', full=url+'?web=1080';
-  const key=size=>'display/v1/'+size+'/'+path+'.webp';
+  const id=randomUUID(),path=id+'/cover.jpg',original='images/'+path;
+  const url='/images/'+path,small=url+'?web=720',full=url+'?web=1080';
+  const key='display/v2/720/'+path+'.webp';
   await env.DB.prepare("INSERT INTO pl2_properties(id,title,location,description,offer,property_type,price,price_period,status,image_paths) VALUES(?,?,?,?,?,?,?,?,?,?)")
     .bind(id,'Villa','Kata','Beach','rent','Villa',30000,'month','published',JSON.stringify([path])).run();
-  const meta=new Map([[original,{orientation:'portrait'}]]);
-  const {head,get,put}=env.MEDIA;
-  const reads=[], transforms=[];
-  let revision='v1';
-  objects.set(original,Buffer.from('source'));
-  env.MEDIA.head=async k=>{
-    const row=await head(k);
-    return row && {...row,etag:k===original?revision:k,customMetadata:meta.get(k)};
-  };
-  env.MEDIA.get=async(k,opts)=>{
-    reads.push(k);
-    const row=await get(k,opts);
-    return row && {...row,...await env.MEDIA.head(k)};
-  };
-  env.MEDIA.put=async(k,data,opts)=>{meta.set(k,opts.customMetadata);return put(k,data);};
+  objects.set(original,Buffer.alloc(2_000_000,42));
+  const transforms=[];
   env.IMAGES={input(){return {transform(rect){this.rect=rect;return this;},async output(opts){
     transforms.push({...this.rect,...opts});
-    return {response:()=>new Response('large '+revision,{headers:{'content-type':opts.format}})};
+    return {response:()=>new Response(new Uint8Array(opts.quality===72?180_000:69_500),{headers:{'content-type':opts.format}})};
   }}}};
-  const seedSmall=()=>{
-    meta.set(key(720),{source:revision});
-    objects.set(key(720),Buffer.from('thumbnail'));
-  };
-  seedSmall();
-  const thumb=await send(small);
-  assert.equal(await thumb.text(),'thumbnail');
-  assert.deepEqual(reads,[key(720)]);
-  const first=await send(full,{headers:{'if-none-match':thumb.headers.get('etag')}});
+  const first=await send(small);
   assert.equal(first.status,200);
-  assert.equal(first.headers.get('x-photo-profile'),'1080');
-  assert.equal(await first.text(),'large v1');
-  assert.deepEqual(transforms,[{width:1080,height:1920,fit:'scale-down',quality:80,format:'image/webp'}]);
-  assert.equal(objects.get(key(1080)).toString(),'large v1');
-  assert.equal(objects.get(key(720)).toString(),'thumbnail');
-  const cond={headers:{'if-none-match':first.headers.get('etag')}};
-  reads.length=0;
-  assert.equal((await send(full,cond)).status,304);
-  const info=await send(full,{method:'HEAD'});
-  assert.equal(info.body,null);
-  assert.equal(info.headers.get('x-photo-profile'),'1080');
-  assert.deepEqual(reads,[]);
-  assert.equal(await (await send(full)).text(),'large v1');
-  assert.equal(await (await send(small,cond)).text(),'thumbnail');
-  assert.deepEqual(reads,[key(1080),key(720)]);
+  assert.equal(first.headers.get('x-photo-profile'),'720');
+  assert.equal((await first.arrayBuffer()).byteLength,69_500);
+  assert.deepEqual(transforms[0],{width:1280,height:720,fit:'scale-down',quality:72,format:'image/webp'});
+  assert.ok(transforms[1].quality<72);
+  assert.equal(objects.get(key).length,69_500);
+  assert.equal(objects.get(original).length,2_000_000);
+  const second=await send(full);
+  assert.equal(second.headers.get('etag'),first.headers.get('etag'));
+  assert.equal((await second.arrayBuffer()).byteLength,69_500);
+  assert.equal(transforms.length,2);
+  assert.equal((await send(full,{headers:{'if-none-match':first.headers.get('etag')}})).status,304);
+  assert.equal((await send(full,{method:'HEAD'})).headers.get('content-length'),'69500');
   await env.DB.prepare("UPDATE pl2_properties SET status='pending' WHERE id=?").bind(id).run();
-  assert.equal((await send(full,cond)).status,404);
   assert.equal((await send(full)).status,404);
-  await env.DB.prepare("UPDATE pl2_properties SET status='published' WHERE id=?").bind(id).run();
-  revision='v2';
-  meta.set(original,{orientation:'landscape'});
-  const changed=await send(full,cond);
-  assert.equal(await changed.text(),'large v2');
-  assert.notEqual(first.headers.get('etag'),changed.headers.get('etag'));
-  assert.deepEqual(transforms[1],{width:1920,height:1080,fit:'scale-down',quality:80,format:'image/webp'});
-  env.IMAGES.input=()=>{throw Error('Unavailable');};
-  assert.equal(await (await send(full)).text(),'large v2');
-  revision='v3';
-  seedSmall();
-  const fallback=await send(full);
-  assert.equal(fallback.headers.get('x-photo-profile'),'720');
-  assert.equal(await fallback.text(),'thumbnail');
-  assert.equal(objects.get(original).toString(),'source');
 });
+
+test('a valid old 720p WebP is promoted without another Images transformation',async()=>{
+  const {env,objects,send}=harness();
+  const id=randomUUID(),path=id+'/cover.jpg',original='images/'+path;
+  objects.set(original,Buffer.alloc(2_000_000));
+  await env.DB.prepare("INSERT INTO pl2_properties(id,title,location,description,offer,property_type,price,price_period,status,image_paths) VALUES(?,?,?,?,?,?,?,?,?,?)")
+    .bind(id,'Villa','Kata','Beach','rent','Villa',30000,'month','published',JSON.stringify([path])).run();
+  await env.MEDIA.put('display/v1/720/'+path+'.webp',new Uint8Array(70_000),{customMetadata:{source:(await env.MEDIA.head(original)).etag}});
+  env.IMAGES.input=()=>{throw Error('Should not transform');};
+  const photo=await send('/images/'+path+'?web=1080');
+  assert.equal(photo.status,200);
+  assert.equal((await photo.arrayBuffer()).byteLength,70_000);
+  assert.equal(objects.get('display/v2/720/'+path+'.webp').length,70_000);
+});
+
 
 test('Brotli and gzip use the same static bytes, respect q=0 and never replace a staging page',async()=>{
   const {brotliCompressSync,brotliDecompressSync,gzipSync,gunzipSync}=await import('node:zlib');
@@ -811,7 +779,7 @@ test('upload prepares one private 720p copy in the background without publishing
   await Promise.all(jobs);
   assert.deepEqual(sizes,[{fit:'scale-down',width:720,height:1280}]);
   assert.deepEqual(objects.get('images/'+path),jpeg);
-  assert.equal(objects.get('display/v1/720/'+path+'.webp').toString(),'display');
+  assert.equal(objects.get('display/v2/720/'+path+'.webp').toString(),'display');
   assert.equal(objects.size,2);
   assert.equal((await send('/images/'+path+'?web=720')).status,404);
 });

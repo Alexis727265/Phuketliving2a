@@ -14,7 +14,7 @@ async function cleanup(env,id,kind,paths) {
   const current=await property(env.DB,id,true);
   const unused=[...new Set(paths)].filter(p=>!(kind==='images'?current?.image_paths?.includes(p):current?.video_path===p));
   // R2 deletes at most 1000 keys per request; large admin galleries
-  // may have an original plus two display variants for every photo.
+  // may have an original plus legacy and current display variants for every photo.
   const keys=unused.flatMap(p=>kind==='images' ? ['images/'+p,...displayKeys(p)] : ['videos/'+p]);
   for(let offset=0;offset<keys.length;offset+=1000)await env.MEDIA.delete(keys.slice(offset,offset+1000));
   if(kind==='videos')for(const path of unused){
@@ -100,6 +100,7 @@ export async function adminRoute(req,env,tail,identity,ctx) {
       const lookup=await lookupDisplay(req,env,path,{admin:true}).catch(()=>null);
       const thumbnail=await displayPhoto(req,env,path,ctx,lookup).catch(()=>null);
       if(thumbnail)return thumbnail;
+      throw fail('Photo is being optimized. Please try again.',503);
     }
     if(m==='GET'||m==='HEAD')return mediaResponse(req,env.MEDIA,'images/'+path,false,{privateMedia:true});
   }
@@ -170,25 +171,21 @@ export async function cloudRoute(req,env,ctx) {
       // cache hit, 304 or fallback must wait for a positive publication check.
       const permission=editorial || env.DB.prepare("SELECT 1 FROM pl2_properties WHERE id=? AND status='published' AND EXISTS (SELECT 1 FROM json_each(image_paths) WHERE value=?)")
         .bind(path.split('/')[0],path).first();
-      const profile=!editorial && url.searchParams.get('web')==='1080' ? 1080 : 720;
-      const [allowed,result]=await Promise.allSettled([permission,lookupDisplay(req,env,path,{profile})]);
+
+      const [allowed,result]=await Promise.allSettled([permission,lookupDisplay(req,env,path)]);
       const lookup=result.status==='fulfilled' ? result.value : null;
       if(allowed.status==='rejected' || !allowed.value) {
         discardDisplay(lookup);
         if(allowed.status==='rejected')throw allowed.reason;
         throw fail('Photo unavailable.',404);
       }
-      // A missing derivative or transformation outage must not break the listing.
       const display=await displayPhoto(req,env,path,ctx,lookup).catch(()=>null);
       if(display)return display;
-      // A missing fullscreen copy should fall back to the small WebP before the original JPEG.
-      if(profile===1080){
-        const small=await lookupDisplay(req,env,path).catch(()=>null);
-        const preview=await displayPhoto(req,env,path,ctx,small).catch(()=>null);
-        if(preview)return preview;
-      }
       if(editorial)return await mediaResponse(req,env.MEDIA,'images/'+path,false);
-      return await mediaResponse(req,env.MEDIA,'images/'+path,false,{publicPhoto:true,ctx});
+      // Never substitute a multi-megabyte private source for a public preview.
+      // A temporarily unavailable derivative can be requested again.
+      if(result.status==='fulfilled'&&result.value&&!result.value.source)throw fail('Photo unavailable.',404);
+      throw fail('Photo is being optimized. Please try again.',503);
     }
     if(p.startsWith('/videos/')){
       const path=p.slice(8);if(!validVideoPath(path)||!await env.DB.prepare("SELECT 1 FROM pl2_properties WHERE id=? AND video_path=? AND status='published'").bind(path.split('/')[0],path).first())throw fail('Video unavailable.',404);

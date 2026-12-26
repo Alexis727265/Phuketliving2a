@@ -53,6 +53,25 @@ export async function compressImage(file){
     throw Error('This photo exceeds Cloudflare’s 100 MB upload limit after preparation.');
   }finally{bitmap.close();}
 }
+export async function compressPreview(file){
+  const bitmap=await createImageBitmap(file,{imageOrientation:'from-image'});
+  const canvas=document.createElement('canvas');
+  try{
+    const base=Math.min(1,1280/Math.max(bitmap.width,bitmap.height),720/Math.min(bitmap.width,bitmap.height));
+    for(const factor of [1,.75,.5]){
+      canvas.width=Math.max(1,Math.round(bitmap.width*base*factor));
+      canvas.height=Math.max(1,Math.round(bitmap.height*base*factor));
+      const ctx=canvas.getContext('2d');
+      ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
+      ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
+      for(const quality of [.72,.5,.3,.12]){
+        const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/webp',quality));
+        if(blob?.size<=80_000)return blob;
+      }
+    }
+    throw Error('Could not prepare a small photo preview. Please select the photo again.');
+  }finally{bitmap.close();canvas.width=canvas.height=1;}
+}
 let observer;
 export function observe() {
   if (!('IntersectionObserver' in window) || matchMedia('(prefers-reduced-motion: reduce)').matches) return;

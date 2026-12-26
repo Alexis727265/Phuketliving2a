@@ -25,17 +25,20 @@ function canPrefetch() {
 // with the cover, download whole galleries, or keep observing replaced results.
 const timers = new WeakMap();
 let visibleCards;
-function watchCover(box, cover, next) {
+const coverWarmers=new WeakMap();
+function watchCover(box, cover, warm) {
   if (!canPrefetch() || !matchMedia('(any-pointer: coarse)').matches || !window.IntersectionObserver) return;
   const watch = () => {
-    if (!box.isConnected || next.hasAttribute('src')) return;
+    if (!box.isConnected) return;
+    coverWarmers.set(box,warm);
     visibleCards ??= new IntersectionObserver(entries => {
       for (const {target, intersectionRatio} of entries) {
         clearTimeout(timers.get(target));
         if (intersectionRatio < .45) continue;
         timers.set(target, setTimeout(() => {
           visibleCards.unobserve(target);
-          if (target.isConnected && !document.hidden && canPrefetch()) load(target.querySelector('[data-photo]'));
+          if (target.isConnected && !document.hidden && canPrefetch()) coverWarmers.get(target)?.();
+          coverWarmers.delete(target);
         }, 150));
       }
     }, {threshold:.45});
@@ -49,6 +52,7 @@ export function stopPreviews(root) {
   for (const box of root.querySelectorAll('.card-photos')) {
     clearTimeout(timers.get(box));
     visibleCards?.unobserve(box);
+    coverWarmers.delete(box);
   }
 }
 
@@ -59,31 +63,58 @@ export function swipeStep(dx, dy, width) {
 
 function enable(box) {
   const link = box.querySelector('.card-media');
-  const photos = [...link.querySelectorAll('img')];
+  const entries = JSON.parse(box.dataset.galleryPhotos);
+  const cover = link.querySelector('img');
+  const nodes = new Map([[0,cover]]);
   const count = box.querySelector('.photo-position');
-  const wrap = index => (index + photos.length) % photos.length;
+  const wrap = index => (index + entries.length) % entries.length;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   let current = 0, wanted = 0, request = 0, gesture, suppressClick = false;
-  const position = () => `${current+1} / ${photos.length}`;
+  const position = () => `${current+1} / ${entries.length}`;
+  function photo(index){
+    if(nodes.has(index))return nodes.get(index);
+    const img=document.createElement('img');
+    img.hidden=true;
+    img.dataset.photo=entries[index][0];
+    img.alt=entries[index][1];
+    img.width=640;img.height=450;
+    img.decoding='async';img.draggable=false;
+    link.insertBefore(img,link.querySelector('.card-tag'));
+    nodes.set(index,img);
+    return img;
+  }
+  // Hold only the visible photo, its two neighbors and a pending swipe.
+  // Discard old DOM nodes/decoded bitmaps instead of caching an entire tour.
+  function prune(extra=[]){
+    const keep=new Set([current,wanted,wrap(current-1),wrap(current+1),...extra]);
+    for(const [index,img] of nodes){
+      if(keep.has(index))continue;
+      for(const animation of img.getAnimations())animation.cancel();
+      img.removeAttribute('src');
+      img.remove();
+      nodes.delete(index);
+    }
+  }
   const warm = step => {
-    if (canPrefetch()) load(photos[wrap(current+step)]);
+    if (canPrefetch()) load(photo(wrap(current+step)));
+    prune();
   };
-  watchCover(box, photos[0], photos[1]);
+  watchCover(box,cover,()=>warm(1));
   box.querySelector('.photo-controls').hidden = false;
   box.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') warm(1); });
   box.addEventListener('focusin', () => warm(1));
 
   function reset() {
-    for (const photo of photos) {
+    for (const [index,photo] of nodes) {
       if (photo.hidden) continue;
       for (const animation of photo.getAnimations()) animation.cancel();
       photo.style.translate = '';
-      photo.hidden = photo !== photos[current];
+      photo.hidden = index !== current;
     }
   }
 
   function show(index, step, offset) {
-    const old = photos[current], next = photos[index];
+    const old = photo(current), next = photo(index);
     reset();
     current = index;
     count.textContent = position();
@@ -96,7 +127,7 @@ function enable(box) {
         [{translate:`${from}px`}, {translate:`${to}px`}],
         {duration:155, easing:'cubic-bezier(.2,.75,.3,1)'});
       slide(next, distance+offset, 0);
-      slide(old, offset, -distance).onfinish = () => { if (old !== photos[current]) old.hidden = true; };
+      slide(old, offset, -distance).onfinish = () => { if (old !== photo(current)) old.hidden = true; prune(); };
     }
   }
 
@@ -105,7 +136,8 @@ function enable(box) {
   async function move(step, offset = 0) {
     const ticket = ++request;
     wanted = wrap(wanted+step);
-    const next = photos[wanted];
+    const next = photo(wanted);
+    prune();
     if (!next.naturalWidth) {
       reset();
       offset = 0;
@@ -153,7 +185,7 @@ function enable(box) {
       reset();
     }
     const step = dx < 0 ? 1 : -1;
-    const neighbor = photos[wrap(current+step)];
+    const neighbor = photo(wrap(current+step));
     if (gesture.neighbor !== neighbor) {
       reset();
       gesture.offset = 0;
@@ -164,7 +196,7 @@ function enable(box) {
     const offset = gesture.offset = Math.max(-gesture.width, Math.min(dx, gesture.width));
     neighbor.hidden = false;
     neighbor.style.translate = `${offset + step*gesture.width}px`;
-    photos[current].style.translate = `${offset}px`;
+    photo(current).style.translate = `${offset}px`;
   });
   box.addEventListener('pointerup', event => {
     if (event.pointerId !== gesture?.id) return;
