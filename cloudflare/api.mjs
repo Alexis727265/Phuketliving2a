@@ -1,6 +1,6 @@
 import {displayKeys,displayPhoto,lookupDisplay,discardDisplay} from './web-photos.mjs';
 import {photoCredits} from '../discovery.mjs';
-import {property,rows,search,insert,encode,publicListing} from './store.mjs';
+import {property,rows,search,insert,encode,publicListing,publicColumns} from './store.mjs';
 import {json,fail,photoPath,mediaResponse,putPhoto,upload} from './media.mjs';
 import {adminIdentity} from './auth.mjs';
 import {validate} from './listing.mjs';
@@ -149,9 +149,9 @@ export async function cloudRoute(req,env,ctx) {
     if(p==='/api/catalogue'&&m==='GET'){
       const [facetRows,highlightRows,count,firstPage]=await env.DB.batch([
         env.DB.prepare("SELECT location,property_type,features,price,price_period,json_object('land_sqm',json_extract(details,'$.land_sqm'),'max_guests',json_extract(details,'$.max_guests'),'rental_term',json_extract(details,'$.rental_term'),'availability_confirmed_on',json_extract(details,'$.availability_confirmed_on'),'available_now',json_extract(details,'$.available_now')) AS details FROM pl2_properties WHERE status='published' LIMIT 1000"),
-        env.DB.prepare("SELECT * FROM pl2_properties WHERE status='published' AND featured=1 ORDER BY created_at DESC,id ASC LIMIT 3"),
+        env.DB.prepare("SELECT "+publicColumns+" FROM pl2_properties WHERE status='published' AND featured=1 ORDER BY created_at DESC,id ASC LIMIT 3"),
         env.DB.prepare("SELECT count(*) AS n FROM pl2_properties WHERE status='published'"),
-        env.DB.prepare("SELECT * FROM pl2_properties WHERE status='published' ORDER BY created_at DESC,id ASC LIMIT 12")
+        env.DB.prepare("SELECT "+publicColumns+" FROM pl2_properties WHERE status='published' ORDER BY created_at DESC,id ASC LIMIT 12")
       ]);
       // The homepage shows at most three highlights. Reuse the newest homes
       // when none are featured instead of fetching the first 12 twice.
@@ -161,7 +161,7 @@ export async function cloudRoute(req,env,ctx) {
         firstPage:{count:count.results[0].n,rows:initialRows}});
     }
     if(p==='/api/facets')return json((await env.DB.prepare("SELECT id,location,property_type,features,price,price_period,details FROM pl2_properties WHERE status='published' LIMIT 1000").all()).results.map(publicListing));
-    if(p==='/api/highlights')return json((await env.DB.prepare("SELECT * FROM pl2_properties WHERE status='published' ORDER BY featured DESC,created_at DESC LIMIT 12").all()).results.map(publicListing));
+    if(p==='/api/highlights')return json((await env.DB.prepare("SELECT "+publicColumns+" FROM pl2_properties WHERE status='published' ORDER BY featured DESC,created_at DESC LIMIT 12").all()).results.map(publicListing));
     if(p.startsWith('/api/properties/'))return json(await property(env.DB,p.slice(16)));
     if(p.startsWith('/images/')) {
       const path=decodeURIComponent(p.slice(8));

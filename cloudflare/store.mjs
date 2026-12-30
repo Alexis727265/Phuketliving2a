@@ -7,6 +7,17 @@ export function decode(row) {
   for (const key of ['featured','is_read']) if (key in result) result[key] = Boolean(result[key]);
   return result;
 }
+// Older entries sometimes count the bed in an open studio as one bedroom.
+// Use one public layout for filtering, cards, detail pages and structured data.
+// Keep the saved editor value, and leave ambiguous titles alone.
+const bedroomCount = `(CASE WHEN bedrooms=1 AND property_type IN ('Condo','Apartment')
+  AND (lower(title) LIKE '%studio for rent%' OR lower(title) LIKE '%studio condo%'
+    OR lower(title) LIKE '%studio apartment%' OR lower(title) LIKE '%studio for sale%')
+  AND instr(lower(description),'studio')>0
+  AND instr(lower(title),'bedroom')=0 AND instr(lower(description),'bedroom')=0
+  THEN 0 ELSE bedrooms END)`;
+export const publicColumns = '*, '+bedroomCount+' AS layout_bedrooms';
+
 // Only fields intentionally shown on listing pages may leave the admin API.
 // An internal note or new contact field must never leak via the JSON bootstrap.
 const publicFields = ['id','title','offer','property_type','location','price','price_period',
@@ -20,6 +31,7 @@ export function publicListing(row) {
   const listing=decode(row);
   if (!listing) return null;
   const data=pick(listing,publicFields);
+  if (listing.layout_bedrooms != null) data.bedrooms=listing.layout_bedrooms;
   if(listing.details) data.details=pick(listing.details,publicDetails);
   return data;
 }
@@ -32,7 +44,12 @@ export function insert(db,table,record) {
   return db.prepare('INSERT INTO '+table+' ('+keys.join(',')+') VALUES ('+keys.map(()=>'?').join(',')+')').bind(...Object.values(record).map(encode));
 }
 export const rows = async statement => (await statement.all()).results.map(decode);
-export const property = async (db,id,admin=false) => (admin ? decode : publicListing)(await db.prepare('SELECT * FROM pl2_properties WHERE id=?'+(admin?'':" AND status='published'")).bind(id).first());
+export async function property(db,id,admin=false) {
+  const fields = admin ? '*' : publicColumns;
+  const where = admin ? 'id=?' : "id=? AND status='published'";
+  const row = await db.prepare(`SELECT ${fields} FROM pl2_properties WHERE ${where}`).bind(id).first();
+  return admin ? decode(row) : publicListing(row);
+}
 
 export async function search(db,p) {
   const clauses = ["status='published'"], args = [];
@@ -42,7 +59,7 @@ export async function search(db,p) {
   else if (p.type) add('property_type=?',String(p.type));
   if (p.beds === '0' || p.beds === 0) add("property_type NOT IN ('Land','Commercial')");
   if (p.min || p.max || ['price-asc','price-desc'].includes(p.sort)) add('price>=100');
-  for (const [name,col] of [['min','price'],['max','price'],['beds','bedrooms'],['baths','bathrooms'],['size','size_sqm'],['land',"json_extract(details,'$.land_sqm')"],['guests',"json_extract(details,'$.max_guests')"]]) {
+  for (const [name,col] of [['min','price'],['max','price'],['beds',bedroomCount],['baths','bathrooms'],['size','size_sqm'],['land',"json_extract(details,'$.land_sqm')"],['guests',"json_extract(details,'$.max_guests')"]]) {
     if (p[name] === undefined || p[name] === null || p[name] === '' || !Number.isFinite(Number(p[name]))) continue;
     add(col+(name==='max'?'<=?':name==='beds'&&Number(p.beds)===0?'=?':'>=?'),Number(p[name]));
   }
@@ -82,6 +99,6 @@ export async function search(db,p) {
   const where=' FROM pl2_properties WHERE '+clauses.join(' AND ');
   const order=({'price-asc':'price ASC','price-desc':'price DESC'})[p.sort]||'created_at DESC';
   const limit=Math.max(1,Math.min(100,Number.parseInt(p.limit)||12)), page=Math.max(1,Math.min(100000,Number.parseInt(p.page)||1));
-  const [count,list]=await db.batch([db.prepare('SELECT count(*) AS n'+where).bind(...args),db.prepare('SELECT *'+where+' ORDER BY '+order+',id ASC LIMIT ? OFFSET ?').bind(...args,limit,(page-1)*limit)]);
+  const [count,list]=await db.batch([db.prepare('SELECT count(*) AS n'+where).bind(...args),db.prepare('SELECT '+publicColumns+where+' ORDER BY '+order+',id ASC LIMIT ? OFFSET ?').bind(...args,limit,(page-1)*limit)]);
   return {count:count.results[0].n,rows:list.results.map(publicListing)};
 }

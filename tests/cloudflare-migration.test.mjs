@@ -942,3 +942,28 @@ test('typing a neighborhood alias finds the same places as the map while retaini
   assert.equal((await api.search({q:'Pa Khlok'})).count,1);
   assert.equal((await api.search({q:'Bangtao',areas:['Rawai']})).count,0);
 });
+
+test('advertised studios use a consistent public bedroom count without changing the saved record',async()=>{
+  const {env,send}=harness(),api=createApi(send);
+  const row={location:'Rawai',offer:'rent',price_period:'month',property_type:'Condo',featured:true,
+    description:'Furnished studio with balcony.',price:25000,status:'published',bedrooms:1,bathrooms:1,features:[],image_paths:[]};
+  const id=randomUUID();
+  await api.create(id,{...row,title:'Studio condo – Rawai'});
+  await api.create(randomUUID(),{...row,title:'Furnished Studio for Rent',property_type:'Apartment'});
+  await api.create(randomUUID(),{...row,title:'One-bedroom apartment near yoga studio'});
+  await api.create(randomUUID(),{...row,title:'Studio for rent',description:'Includes a separate bedroom.'});
+  await api.create(randomUUID(),{...row,title:'Studio for rent',property_type:'Commercial'});
+  const studios=await api.search({beds:'0'});
+  assert.equal(studios.count,2);
+  assert.ok(studios.rows.every(p=>p.bedrooms===0));
+  assert.equal((await api.search({beds:1})).count,3);
+  const catalogue=await api.catalogue();
+  assert.equal(catalogue.firstPage.rows.find(p=>p.id===id).bedrooms,0);
+  assert.equal((await api.highlights()).find(p=>p.id===id).bedrooms,0);
+  assert.equal((await api.get(id)).bedrooms,0);
+  assert.equal((await api.get(id,{admin:true})).bedrooms,1);
+  const worker=makeWorker({'/index.html':readFileSync(new URL('../index.html',import.meta.url),'utf8')});
+  const html=await (await worker.fetch(new Request('https://stage.invalid/property/'+id),env)).text();
+  assert.match(html,/Studio · 1 bathroom/);
+  assert.match(html,/"numberOfBedrooms":0/);
+});
