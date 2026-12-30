@@ -102,10 +102,10 @@ export function areaOptionKey(location) {
   return areaKey(name) || name;
 }
 
-export function areaGroups(locations = []) {
+export function areaGroups(locations = [], {includeAll=false}={}) {
   const listed = new Set(locations.map(areaOption).filter(Boolean));
   const groups = catalogue.map(([district, entries]) => {
-    const areas = entries.map(([name]) => name).filter(name => defaultAreas.has(name) || listed.has(name));
+    const areas = entries.map(([name]) => name).filter(name => includeAll || defaultAreas.has(name) || listed.has(name));
     return [district, areas.sort(sortAreas)];
   });
   const custom = new Map();

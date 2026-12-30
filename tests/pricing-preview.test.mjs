@@ -45,3 +45,17 @@ test('cards and rental guides render escaped rates for all current and future li
   assert.match(renderRentalGuide(rentalGuides[0],[p],()=>'',esc),/Short-term rates/);
   assert.doesNotMatch(card({...p,description:'12-month lease — ฿32,000/month'}),/short-term-prices/);
 });
+
+test('slash-separated monthly quotes keep their duration and ignore the annual price',()=>{
+  const p=rent('💰 350,000 THB / 1 month\n💰 180,000 THB / month (yearly contract)');
+  assert.deepEqual(shortTermRates(p),['350,000 THB / 1 month']);
+  assert.deepEqual(shortTermRates(rent('1 month: 55,000 THB / 3 months: 42,000 THB/month')),
+    ['1 month: 55,000 THB','3 months: 42,000 THB/month']);
+});
+
+test('a shared short- and long-term heading still exposes the three-month rate',()=>{
+  for(const heading of ['SHORT- AND LONG-TERM RENTAL RATES','SHORT & LONG-TERM RENTAL','SHORT-TERM / LONG-TERM RENTAL']){
+    const p=rent(heading+'\n• 12-month lease — ฿45,000/month\n• 6-month lease — ฿55,000/month\n• 3-month peak-season lease — ฿65,000/month');
+    assert.deepEqual(shortTermRates(p),['3-month peak-season lease — ฿65,000/month'],heading);
+  }
+});

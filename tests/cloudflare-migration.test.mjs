@@ -880,3 +880,65 @@ test('photo limit migration preserves properties, contacts, activity, and array 
   assert.equal(sqlite.prepare('SELECT count(*) AS n FROM pl2_property_contacts').get().n,0);
   sqlite.close();
 });
+
+test('the fallback favicon leads to the same logo as the HTML icon',async()=>{
+  const {env}=harness();
+  const worker=makeWorker({'/brand-mark.png':new Uint8Array([1,2,3])});
+  const response=await worker.fetch(new Request('https://stage.invalid/favicon.ico'),env);
+  assert.equal(response.status,302);
+  const icon=await worker.fetch(new Request(response.headers.get('location')),env);
+  assert.equal(icon.status,200);
+  assert.equal(icon.headers.get('content-type'),'image/png');
+});
+
+test('listing metadata, embedded JSON and WhatsApp preserve literal dollar text and the public reference',async()=>{
+  const {env,send}=harness();
+  const api=createApi(send),id=randomUUID();
+  const title='Pool villa $& garden';
+  const description="Ref. EXAMPLE-2BR-3.5M\nUS$1,500, $$ and $' stay unchanged.";
+  await api.create(id,{title,description,offer:'rent',location:'Chalong',property_type:'Villa',
+    price:25000,price_period:'month',bedrooms:2,bathrooms:2,status:'published',features:[],image_paths:[]});
+  const worker=makeWorker({'/index.html':readFileSync(new URL('../index.html',import.meta.url),'utf8')});
+  const page=await worker.fetch(new Request('https://stage.invalid/property/'+id),env);
+  assert.equal(page.status,200);
+  const html=await page.text();
+  assert.ok(html.includes('<title>Pool villa $&amp; garden | Phuket Living</title>'));
+  for (const kind of ['ld\\+json','json']){
+    const data=JSON.parse(html.match(new RegExp('<script type="application/'+kind+'"[^>]*>([^<]+)</script>'))[1]);
+    assert.equal(data.description,description);
+  }
+  const link=html.match(/href="(https:\/\/wa.me\/66960122530\?text=[^"]+)"/)[1];
+  const message=new URL(link).searchParams.get('text');
+  assert.ok(message.includes('Reference: EXAMPLE-2BR-3.5M'));
+  assert.ok(message.includes('/property/'+id));
+});
+
+test('duration search includes rentals advertised for both terms without guessing from flexible alone',async()=>{
+  const api=createApi(harness().send);
+  const row={location:'Rawai',offer:'rent',price_period:'month',property_type:'House',
+    description:'Example',price:40000,status:'published',bedrooms:2,bathrooms:1,features:[],image_paths:[]};
+  const dual='Short & Long-Term Rental';
+  for (const [title,term] of [[dual,'flexible'],['Short-term and long term rental',null],['Flexible stay','flexible'],[dual,'long'],['Short stay','short']]){
+    await api.create(randomUUID(),{...row,title,details:{rental_term:term}});
+  }
+  await api.create(randomUUID(),{...row,title:dual,offer:'sale',price_period:'total'});
+  await api.create(randomUUID(),{...row,title:dual,status:'pending'});
+  const short=await api.search({term:'short'});
+  assert.equal(short.count,3);
+  assert.ok(short.rows.every(p=>p.offer==='rent'&&p.details.rental_term!=='long'&&p.title!=='Flexible stay'));
+  assert.equal((await api.search({term:'long'})).count,3);
+  assert.equal((await api.search({term:'flexible'})).count,2);
+});
+
+test('typing a neighborhood alias finds the same places as the map while retaining other filters',async()=>{
+  const api=createApi(harness().send);
+  const row={title:'Residence',offer:'rent',price_period:'month',property_type:'Apartment',
+    description:'Example',price:40000,status:'published',bedrooms:1,bathrooms:1,features:[],image_paths:[]};
+  for (const location of ['Bang Tao','Layan Bang Tao','Pa Klok','Rawai']){
+    await api.create(randomUUID(),{...row,location});
+  }
+  assert.equal((await api.search({q:'Bangtao'})).count,2);
+  assert.equal((await api.search({q:'Bang Thao',areas:['Layan']})).count,1);
+  assert.equal((await api.search({q:'Pa Khlok'})).count,1);
+  assert.equal((await api.search({q:'Bangtao',areas:['Rawai']})).count,0);
+});

@@ -120,3 +120,21 @@ test('known areas and legacy locations can be combined without overriding text s
   assert.match(q.get('and'), /location\.in\.\("Nai Harn, Rawai"\)/);
   assert.match(q.get('or'), /title\.ilike\.\*pool\*/);
 });
+
+test('the studio can choose a neighborhood before its first listing is published',()=>{
+  const publicOptions=areaGroups().flatMap(([,areas])=>areas);
+  const adminOptions=areaGroups([],{includeAll:true}).flatMap(([,areas])=>areas);
+  assert.ok(!publicOptions.includes('Sai Yuan'));
+  assert.ok(adminOptions.includes('Sai Yuan'));
+  assert.ok(adminOptions.includes('Kata Noi'));
+  assert.ok(publicOptions.every(area=>adminOptions.includes(area)));
+});
+
+test('inquiry references support Ref., REF: and a property ID fallback',async()=>{
+  const {ref}=await import('../ui.mjs');
+  const id='example';
+  for (const label of ['Ref.','REF:', 'Reference:','Ref #','REF：']){
+    assert.equal(ref({id,description:'Ready now\n'+label+' TEST-1BR-4.5M'}),'TEST-1BR-4.5M');
+  }
+  assert.equal(ref({id,description:'Send your preferred dates.'}),id);
+});

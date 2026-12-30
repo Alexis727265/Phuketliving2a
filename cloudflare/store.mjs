@@ -46,21 +46,39 @@ export async function search(db,p) {
     if (p[name] === undefined || p[name] === null || p[name] === '' || !Number.isFinite(Number(p[name]))) continue;
     add(col+(name==='max'?'<=?':name==='beds'&&Number(p.beds)===0?'=?':'>=?'),Number(p[name]));
   }
-  if (p.term) add("json_extract(details,'$.rental_term')=?",String(p.term));
+  if (p.term) {
+    const termColumn = "json_extract(details,'$.rental_term')";
+    if (p.term === 'short' || p.term === 'long') {
+      // Some rentals advertise both durations in their title. Don't infer
+      // short stays from "flexible" alone or override a specific duration.
+      const title = "replace(replace(replace(replace(replace(lower(title),' ',''),'-',''),'–',''),'—',''),'&','and')";
+      const dual = `(instr(${title},'shortandlongterm') OR instr(${title},'shorttermandlongterm'))`;
+      add(`offer='rent' AND (${termColumn}=? OR (coalesce(${termColumn},'') IN ('','flexible') AND ${dual}))`,p.term);
+    } else add(termColumn+'=?',String(p.term));
+  }
   if (p.now) add("json_extract(details,'$.available_now')=1 AND json_extract(details,'$.availability_confirmed_on')>=?",new Date(Date.now()-30*86400000).toISOString().slice(0,10));
   for (const feature of (Array.isArray(p.features)?p.features:[]).slice(0,30)) add('EXISTS (SELECT 1 FROM json_each(features) WHERE value=?)',String(feature));
   if (Array.isArray(p.ids)) add('id IN (SELECT value FROM json_each(?))',JSON.stringify(p.ids));
-  if (Array.isArray(p.areas) && p.areas.length) {
-    const names=p.areas.slice(0,150).map(a=>canonicalArea(String(a)));
+  const term=String(p.q||'').trim().slice(0,100);
+  const queryArea=canonicalArea(term);
+  const areaQuery=isCatalogueArea(queryArea);
+  const areas=Array.isArray(p.areas) ? p.areas.slice(0,150).map(a=>canonicalArea(String(a))) : [];
+  // Use the same neighborhood aliases in the search box and map filters.
+  const locations = (areas.length || areaQuery)
+    ? (await db.prepare("SELECT DISTINCT location FROM pl2_properties WHERE status='published'").all()).results
+    : [];
+  const matchingLocations = names=>{
     const source=areaPattern(names).replaceAll('[[:space:][:punct:]]*','[^\\p{L}\\p{N}]*').replaceAll('[^[:alnum:]]','[^\\p{L}\\p{N}]');
     const re=source?new RegExp(source,'iu'):null;
     const exact=new Set(names.filter(a=>!isCatalogueArea(a)));
-    const locations=(await db.prepare("SELECT DISTINCT location FROM pl2_properties WHERE status='published'").all()).results;
-    const matching=locations.map(x=>x.location).filter(a=>exact.has(a)||re?.test(a));
-    add('location IN (SELECT value FROM json_each(?))',JSON.stringify(matching));
+    return JSON.stringify(locations.map(x=>x.location).filter(a=>exact.has(a)||re?.test(a)));
+  };
+  const inLocations='location IN (SELECT value FROM json_each(?))';
+  if (areas.length) add(inLocations,matchingLocations(areas));
+  if (term) {
+    const textMatch='instr(lower(title),lower(?)) OR instr(lower(location),lower(?)) OR instr(lower(description),lower(?)) OR id=? COLLATE NOCASE';
+    add('('+textMatch+(areaQuery?' OR '+inLocations:'')+')',term,term,term,term,...(areaQuery?[matchingLocations([queryArea])]:[]));
   }
-  const term=String(p.q||'').trim().slice(0,100);
-  if (term) add('(instr(lower(title),lower(?)) OR instr(lower(location),lower(?)) OR instr(lower(description),lower(?)) OR id=? COLLATE NOCASE)',term,term,term,term);
   const where=' FROM pl2_properties WHERE '+clauses.join(' AND ');
   const order=({'price-asc':'price ASC','price-desc':'price DESC'})[p.sort]||'created_at DESC';
   const limit=Math.max(1,Math.min(100,Number.parseInt(p.limit)||12)), page=Math.max(1,Math.min(100000,Number.parseInt(p.page)||1));

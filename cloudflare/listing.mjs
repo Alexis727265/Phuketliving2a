@@ -1,4 +1,11 @@
 import {validVideoPath} from '../video.mjs';
+// Reuse the published reference in the page and in WhatsApp, including
+// the "Ref. CODE" format used by older listings.
+export function listingReference(property) {
+  const match = property.description?.match(/\bref(?:erence)?\s*(?:[.:：#]\s*)+([a-z0-9]+(?:[._-][a-z0-9]+)*)/i);
+  return match?.[1] || property.id;
+}
+
 // Zero bedrooms is a studio layout only for residential properties.
 export function roomFacts(p) {
   const nonResidential = ['Land', 'Commercial'].includes(p.property_type);

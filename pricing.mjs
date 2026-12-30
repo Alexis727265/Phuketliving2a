@@ -33,7 +33,15 @@ export function shortTermRates(property) {
       ![...property.description.matchAll(monthDuration)].some(m=>numberWord(m[2]||m[1])>=6)));
   let section = '';
   let prior = '';
-  for (const raw of property.description.split(/\r?\n|;|,(?=\s*(?:long[ -]?term|short[ -]?term|annual|yearly)\b)/i).flatMap(raw=>raw.replace(/^\s*•\s*/,'').split(/\s*•\s*|\s+[|/]\s+(?=(?:short[ -]?term|long[ -]?term|\d+[- ]months?)\b)/i))) {
+  // A slash can join an amount to its duration ("350,000 THB / 1 month").
+  // Only split before a new quote, keeping the unit attached to the price.
+  const lines = property.description.split(/\r?\n|;|,(?=\s*(?:long[ -]?term|short[ -]?term|annual|yearly)\b)/i);
+  const separator = /\s*•\s*|\s+[|/]\s+(?=(?:short[ -]?term|long[ -]?term)\b|\d+[- ]months?\b(?=\s*(?:[:–—-]|stay\b|lease\b|contract\b|฿|\d)))/i;
+  const quotes = lines.flatMap(raw=>{
+    const line = raw.replace(/^\s*•\s*/,'');
+    return heading(cleanLine(line)) ? [line] : line.split(separator);
+  });
+  for (const raw of quotes) {
     const line = cleanLine(raw);
     if (!line) { section = ''; prior = ''; continue; }
     if (contact.test(line)) { section = ''; prior = ''; continue; }
@@ -47,7 +55,7 @@ export function shortTermRates(property) {
     const hasMoney = currency.test(line);
     const shortHere = shortTerm.test(line) && !longTerm.test(line);
     const shortSection = shortTerm.test(section) && !longTerm.test(section) && !excluded.test(section);
-    const longHere = longTerm.test(line) || (longTerm.test(section) && !/\bshort\s*(?:-?\s*term)?\s*(?:&|and|\/)\s*long[\s–—-]*term\b/i.test(section));
+    const longHere = longTerm.test(line) || (longTerm.test(section) && !/\bshort[\s–—-]*(?:term\s*)?(?:&|and|\/)\s*long[\s–—-]*term\b/i.test(section));
     const durations = [...line.matchAll(monthDuration)].map(m=>numberWord(m[2]||m[1]));
     const brief = durations.length && durations.every(n=>n>=1&&n<=3);
     const longer = durations.some(n=>n>=6);
